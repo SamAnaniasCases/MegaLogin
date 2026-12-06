@@ -30,7 +30,7 @@ Start the database, apply migrations, run checks, and start the loopback-only de
 docker compose up --wait -d db
 uv run --locked python manage.py migrate --noinput
 uv run --locked python manage.py check
-uv run --locked pytest -q
+uv run --locked pytest -q tests/test_scaffold.py
 uv run --locked python manage.py runserver 127.0.0.1:8000 --insecure --noreload
 ```
 
@@ -51,3 +51,35 @@ if ($status -ne '403') { throw "Expected private route to return 403, got $statu
 Press Ctrl+C in the startup shell and run `docker compose down` there to stop PostgreSQL and retain its data volume.
 
 Bootstrap 5.3.8 CSS and its MIT license are vendored in `src/megalogin/static/vendor/bootstrap/`. The browser loads the stylesheet from the local server. [Upstream release](https://github.com/twbs/bootstrap/releases/tag/v5.3.8)
+
+## Verify a pull request
+
+The workflow runs four jobs on pull requests targeting `main`. Use a clean standalone clone for local reproduction so the secret scanner can read the Git objects inside its read-only checkout mount. On a Linux machine with Docker, Bash, OpenSSL and uv 0.13.13, run the following from the clone root. Free loopback port 55432 for QA. The scripts create fresh PostgreSQL 17 containers, generate temporary values, and remove the containers on exit.
+
+```bash
+# Scaffold QA (installs the Chromium runtime and its Linux system dependencies)
+bash scripts/ci/qa.sh
+
+# Dependency audit
+requirements=$(mktemp)
+uv export --locked --no-emit-project --no-hashes -o "$requirements"
+uv run --locked pip-audit --strict --no-deps --disable-pip -r "$requirements"
+rm "$requirements"
+
+# Secret scan of committed changes and the candidate checkout
+export PR_BASE_SHA=$(git rev-parse origin/main)
+export PR_HEAD_SHA=$(git rev-parse HEAD)
+bash scripts/ci/secrets.sh
+
+# Image migration and scan
+bash scripts/ci/image.sh
+```
+
+For the browser suite on Windows, use the local setup above with a disposable database. Run `uv run --locked playwright install chromium` once and then `uv run --locked pytest -q`. Pytest starts and stops its own loopback web server.
+
+### Merge checklist
+
+- Check the candidate revision and the four job results: **Scaffold QA**, **Dependency audit**, **Secret scan**, and **Image migration and scan**.
+- Require **PR baseline** to pass on that revision. It checks all four results and archives a text summary for seven days. Failed, cancelled and skipped critical jobs block the aggregate check.
+- Review changes to workflow permissions and action pins. Resolve scanner findings or document an owner-reviewed exception with the advisory, scope, rationale and expiry. The baseline currently has no exceptions.
+- Confirm required-check enforcement on `main` when hosted verification is approved. Until enforcement is confirmed, the owner applies this checklist manually. Private owner access is the first feature queued to use it.
