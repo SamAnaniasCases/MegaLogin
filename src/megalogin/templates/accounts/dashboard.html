@@ -1,0 +1,29 @@
+{% load static %}
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Dashboard · MegaLogin</title>
+  <link rel="stylesheet" href="{% static 'vendor/bootstrap/bootstrap.min.css' %}">
+</head>
+<body>
+  <main class="container py-5" style="max-width: 42rem;">
+    <h1 class="mb-2">MegaLogin</h1>
+    <p class="lead">Signed in as <strong>{{ request.user.username }}</strong></p>
+    {% if password_changed %}
+      <div class="alert alert-success" role="status">
+        Your password has been updated.
+      </div>
+    {% endif %}
+    <p>Live automation is disabled. For now, sign in to MEGA manually.</p>
+    <div class="d-flex flex-wrap align-items-center gap-2 mt-4">
+      <a class="btn btn-outline-secondary" href="{% url 'password_change' %}">Change password</a>
+      <form method="post" action="{% url 'logout' %}" class="m-0">
+        {% csrf_token %}
+        <button type="submit" class="btn btn-outline-danger">Sign out</button>
+      </form>
+    </div>
+  </main>
+</body>
+</html>

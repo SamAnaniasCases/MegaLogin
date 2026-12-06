@@ -10,8 +10,15 @@
 <body>
   <main class="container py-5">
     <h1>MegaLogin</h1>
-    <p class="lead">Signed out</p>
-    <p>Live automation is disabled. For now, sign in to MEGA manually.</p>
+    {% if is_owner %}
+      <p class="lead">Signed in</p>
+      <p>Live automation is disabled. For now, sign in to MEGA manually.</p>
+      <p><a class="btn btn-primary" href="{% url 'dashboard' %}">Go to dashboard</a></p>
+    {% else %}
+      <p class="lead">Signed out</p>
+      <p>Live automation is disabled. For now, sign in to MEGA manually.</p>
+      <p><a class="btn btn-primary" href="{% url 'login' %}">Sign in</a></p>
+    {% endif %}
   </main>
 </body>
 </html>

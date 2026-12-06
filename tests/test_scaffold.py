@@ -26,7 +26,12 @@ def test_bootstrap_is_vendored():
 
 
 def test_private_dashboard_is_closed(client):
-    assert client.get("/dashboard/").status_code == 403
+    response = client.get("/dashboard/")
+    assert response.status_code == 302
+    assert response["Location"] == "/login/"
+    body = response.content.decode()
+    assert "Signed in" not in body
+    assert "Change password" not in body
 
 
 def test_no_registration(client):
