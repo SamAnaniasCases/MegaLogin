@@ -1,11 +1,11 @@
 # MegaLogin
 
-MegaLogin is a private project for protecting the owner's MEGA account activity. The baseline covers one eligible account and targets zero required subscriptions.
+MegaLogin is a private project for protecting the owner's MEGA account activity. The approved scope covers one private website owner with one or more personally owned eligible MEGA accounts (per-account live eligibility still subject to MEGA's terms) and targets zero required subscriptions.
 
 ## Read before working
 
 - Read [PILLAR.md](docs/PILLAR.md) and [ROADMAP.md](docs/ROADMAP.md) before starting project work. Get the owner's explicit approval before implementing a change that conflicts with the foundation.
-- Read [FEATURES.md](docs/FEATURES.md) before changing owner-facing behavior or account scope. Additional accounts and friend invitations remain proposals until approved.
+- Read [FEATURES.md](docs/FEATURES.md) before changing owner-facing behavior or account scope. Friend invitations (P-02) remain a proposal until approved.
 - Read [TECH.md](docs/TECH.md) before choosing a stack, changing architecture, or planning deployment. Read [VALIDATION.md](docs/VALIDATION.md) before making claims about MEGA behavior, cloud reliability, or cost.
 - Put implementation plans in `docs/plans/` using the [plan template](docs/plans/README.md). Link each plan from its roadmap phase. Record task verification in the plan, validation evidence in `docs/VALIDATION.md`, and phase changes in `docs/ROADMAP.md`.
 

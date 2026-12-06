@@ -17,11 +17,13 @@ uv python install 3.13
 uv sync --locked
 ```
 
-On first use with an empty database volume, generate local secrets in the startup shell. Keep the database password in your password manager if you intend to reuse the volume. PostgreSQL sets the role password only when it initializes the volume. On subsequent starts, restore that password into the environment.
+On first use with an empty database volume, generate local secrets and an ephemeral credential public key in the startup shell. Keep the database password in your password manager if you intend to reuse the volume. PostgreSQL sets the role password only when it initializes the volume. On subsequent starts, restore that password into the environment. Never set `CREDENTIAL_PRIVATE_KEY` on the web process.
 
 ```powershell
 $env:POSTGRES_PASSWORD = (uv run --locked python -c "import secrets; print(secrets.token_urlsafe(32))")
 $env:DJANGO_SECRET_KEY = (uv run --locked python -c "import secrets; print(secrets.token_urlsafe(64))")
+$env:CREDENTIAL_PUBLIC_KEY = (uv run --locked python -c "import base64; from nacl.public import PrivateKey; print(base64.b64encode(bytes(PrivateKey.generate().public_key)).decode())")
+$env:CREDENTIAL_KEY_VERSION = "local-v1"
 ```
 
 Start the database, apply migrations, bootstrap the single owner account (first run on a fresh database), run checks, and start the loopback-only development server. The `--insecure` option lets Django serve local static files with debug disabled.

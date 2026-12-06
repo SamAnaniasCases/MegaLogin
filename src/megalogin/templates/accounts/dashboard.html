@@ -8,12 +8,22 @@
   <link rel="stylesheet" href="{% static 'vendor/bootstrap/bootstrap.min.css' %}">
 </head>
 <body>
-  <main class="container py-5" style="max-width: 42rem;">
+  <main class="container py-5" style="max-width: 48rem;">
     <h1 class="mb-2">MegaLogin</h1>
     <p class="lead">Signed in as <strong>{{ request.user.username }}</strong></p>
     {% if password_changed %}
       <div class="alert alert-success" role="status">
         Your password has been updated.
+      </div>
+    {% endif %}
+    {% if mega_status_message %}
+      <div class="alert alert-success" role="status">
+        {{ mega_status_message }}
+      </div>
+    {% endif %}
+    {% if automation_error %}
+      <div class="alert alert-danger" role="alert">
+        {{ automation_error }}
       </div>
     {% endif %}
     <p>Live automation is disabled. For now, sign in to MEGA manually.</p>
@@ -24,6 +34,49 @@
         <button type="submit" class="btn btn-outline-danger">Sign out</button>
       </form>
     </div>
+
+    <section class="mt-5" aria-labelledby="linked-mega-heading">
+      <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+        <h2 id="linked-mega-heading" class="h4 mb-0">Linked MEGA accounts</h2>
+        <a class="btn btn-primary" href="{% url 'mega_link_create' %}">Link MEGA account</a>
+      </div>
+
+      {% if mega_links %}
+        <div class="d-flex flex-column gap-3">
+          {% for link in mega_links %}
+            <article class="card">
+              <div class="card-body">
+                <h3 class="h5 card-title mb-2">{{ link.display_identifier }}</h3>
+                <dl class="row mb-3">
+                  <dt class="col-sm-4">Eligibility</dt>
+                  <dd class="col-sm-8">Eligible personal account (owner-confirmed)</dd>
+                  <dt class="col-sm-4">Verification</dt>
+                  <dd class="col-sm-8">{{ link.get_verification_state_display }}</dd>
+                  <dt class="col-sm-4">Automation</dt>
+                  <dd class="col-sm-8">
+                    {{ link.get_automation_state_display }}
+                    <div class="form-text mt-1">
+                      Automation is unavailable until account verification (F-03) and MEGA policy confirmation are complete. For now, sign in to MEGA manually.
+                    </div>
+                  </dd>
+                  <dt class="col-sm-4">Credentials</dt>
+                  <dd class="col-sm-8">
+                    Credential version {{ link.current_credential_version }}
+                    (updated {{ link.credentials_updated_at|date:"Y-m-d H:i T" }})
+                  </dd>
+                </dl>
+                <div class="d-flex flex-wrap gap-2">
+                  <a class="btn btn-outline-primary btn-sm" href="{% url 'mega_link_credentials' link.pk %}">Update credentials</a>
+                  <a class="btn btn-outline-danger btn-sm" href="{% url 'mega_link_remove' link.pk %}">Remove link</a>
+                </div>
+              </div>
+            </article>
+          {% endfor %}
+        </div>
+      {% else %}
+        <p class="text-body-secondary">No MEGA accounts linked yet.</p>
+      {% endif %}
+    </section>
   </main>
 </body>
 </html>

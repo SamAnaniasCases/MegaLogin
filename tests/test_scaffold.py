@@ -1,3 +1,4 @@
+import base64
 import os
 import subprocess
 import sys
@@ -45,11 +46,25 @@ def test_postgres_major_version():
         assert int(cursor.fetchone()[0]) // 10000 == 17
 
 
-@pytest.mark.parametrize("missing", ["DJANGO_SECRET_KEY", "POSTGRES_PASSWORD"])
+@pytest.mark.parametrize(
+    "missing",
+    [
+        "DJANGO_SECRET_KEY",
+        "POSTGRES_PASSWORD",
+        "CREDENTIAL_PUBLIC_KEY",
+        "CREDENTIAL_KEY_VERSION",
+    ],
+)
 def test_missing_configuration(missing):
+    required_values = {
+        "DJANGO_SECRET_KEY": "synthetic-marker-for-DJANGO_SECRET_KEY",
+        "POSTGRES_PASSWORD": "synthetic-marker-for-POSTGRES_PASSWORD",
+        "CREDENTIAL_PUBLIC_KEY": base64.b64encode(b"k" * 32).decode("ascii"),
+        "CREDENTIAL_KEY_VERSION": "synthetic-key-v1",
+    }
     environment = os.environ.copy()
-    for name in ("DJANGO_SECRET_KEY", "POSTGRES_PASSWORD"):
-        environment[name] = f"synthetic-marker-for-{name}"
+    environment.pop("CREDENTIAL_PRIVATE_KEY", None)
+    environment.update(required_values)
     del environment[missing]
     result = subprocess.run(
         [sys.executable, "manage.py", "check"],
@@ -60,5 +75,6 @@ def test_missing_configuration(missing):
     )
     assert result.returncode != 0
     assert f"Set {missing}" in result.stderr
-    for name in {"DJANGO_SECRET_KEY", "POSTGRES_PASSWORD"} - {missing}:
+    for name in set(required_values) - {missing}:
         assert environment[name] not in result.stderr
+        assert environment[name] not in result.stdout

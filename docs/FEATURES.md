@@ -1,6 +1,6 @@
 # MegaLogin functional scope
 
-[PILLAR.md](PILLAR.md) governs this document. MegaLogin is a private website designed to run without a required subscription. The baseline covers one website owner and one eligible free MEGA account they own. Additional personally owned accounts and private invitations for friends are proposed below. Public registration is outside scope.
+[PILLAR.md](PILLAR.md) governs this document. MegaLogin is a private website designed to run without a required subscription. The approved scope covers one private website owner and one or more personally owned eligible MEGA accounts (expanded from a single account by explicit owner approval on 6 December 2026; live use of each account remains subject to MEGA's eligibility rules, including its one-free-account-per-person restriction). Private invitations for friends (P-02) remain proposed until explicitly approved. Public registration is outside scope.
 
 **Priority.** Core means required for the personal release. Supporting means included in the brief and secondary to safe, reliable monthly activity. Proposed means outside the approved baseline until explicitly approved. Priorities express product importance.
 
@@ -28,13 +28,13 @@ Treat policy eligibility, credential verification, automation state, and run out
 
 ## F-02 · Linked MEGA account management
 
-- **Purpose and description.** Let the owner control which eligible personal MEGA account the website can act on and when it may do so.
-- **Owner interactions.** Add the account, update its credentials, remove it, view its verification and automation states, and enable or disable automation.
-- **Expected behavior and business rules.** A new link starts unverified and disabled. Credential changes invalidate verification and suspend future runs until the owner reverifies and explicitly enables automation. Disabling stops future scheduled runs while allowing any session already opened to be closed. Removing a link ends MegaLogin access, cancels future runs, and removes its credentials from MegaLogin. The actual MEGA account and its files stay intact.
-- **Validation.** Require an owner-owned eligible account. Reject a duplicate link or a second linked account in the baseline. Present credential fields for input and update only. Eligibility and F-03 verification are both required to enable automation.
+- **Purpose and description.** Let the owner control which eligible personal MEGA accounts the website can act on and when it may do so.
+- **Owner interactions.** Add a linked account, view all linked accounts and their independent eligibility, verification, and automation states, update credentials for a specific link, remove a specific link, and enable or disable automation per link.
+- **Expected behavior and business rules.** Each new link starts unverified and disabled. Credential changes on a link invalidate its verification and suspend its future runs until the owner reverifies and explicitly enables automation, without affecting other linked accounts. Disabling stops future scheduled runs for that link while allowing any session already opened to be closed. Removing a link ends MegaLogin access for that link, cancels its future runs, and removes its credentials from MegaLogin without affecting other links. The actual MEGA account and its files stay intact.
+- **Validation.** Require an owner-owned eligible account confirmation on each link. Reject a duplicate link for the same normalized MEGA account identifier. Present credential fields for input and update only. Eligibility and F-03 verification are both required to enable automation on any link.
 - **Edge cases and failures.** If an edit, disable, or removal occurs during a run, prevent further authentication and close any session the run already opened. Show any unconfirmed closure. A failed change reports the failure and shows the actual link state.
-- **Limitations and dependencies.** One eligible free account in the current foundation. Depends on F-01. Enabling also depends on F-03, F-06, and policy confirmation.
-- **Acceptance criteria.** The owner can add, update, and remove the link and see its state. Updating credentials requires reverification before scheduling resumes. Removing the link prevents future runs and leaves the MEGA account intact.
+- **Limitations and dependencies.** Single private website owner; supports multiple personally owned links (approved 6 December 2026 for simulated testing and personal management). Live MEGA operation still requires per-account eligibility under MEGA's terms (which restrict multiple free accounts per person). Depends on F-01. Enabling also depends on F-03, F-06, and policy confirmation.
+- **Acceptance criteria.** The owner can add multiple distinct links, reject duplicates, view each link's state independently, update credentials on one link without affecting others, and remove a link cleanly. Updating credentials requires reverification before scheduling resumes. Removing a link deletes its stored credentials, prevents future runs, and leaves the MEGA account intact.
 - **Priority.** Core.
 
 ## F-03 · MEGA account verification
@@ -103,7 +103,7 @@ Treat policy eligibility, credential verification, automation state, and run out
 - **Edge cases and failures.** A duplicate, ineligible, or uncertain link cannot be enabled. A challenge or failed run on one account leaves the others' results and schedules intact.
 - **Limitations and dependencies.** Requires explicit approval to expand PILLAR.md, MEGA policy confirmation, and F-01 through F-07. MEGA says active Pro accounts are exempt from inactivity, so linking a paid account needs its own preservation justification. [MEGA Help Centre on account expiry](https://help.mega.io/accounts/create-account/account-expiry)
 - **Acceptance criteria.** After approval, eligible links have independent settings and history, and a second free account for the same person cannot be enabled under the published restriction.
-- **Priority.** Proposed.
+- **Priority.** Approved for personal owner scope on 6 December 2026 and folded into F-02 (simulated Phase 5). Live MEGA multi-account eligibility still requires MEGA policy confirmation before Phase 6.
 
 ### P-02 · Invite a friend to link their MEGA account
 
@@ -123,6 +123,6 @@ Treat policy eligibility, credential verification, automation state, and run out
 | Manual test and next run | Keep the scheduled date fixed for predictability. | Let the owner explicitly reschedule after a successful test if that simplifies their routine. |
 | Missed or failed execution | Keep the next monthly date and prompt for a manual sign-in so an interruption stays visible. | Allow a limited catch-up for eligible service interruptions once MEGA permission and safe conditions are clear. |
 | Owner notices | Choose a channel the owner already checks and show the same issue in the website. | If no suitable channel is available, use a separate reminder until timely notification is possible. |
-| Additional accounts | Keep one eligible free account in the baseline and revisit the foundation once the additional accounts' eligibility and preservation need are clear. | Approve a separate, personal-only expansion for the eligible accounts that serve the project's purpose. |
+| Additional accounts | **Approved (6 Dec 2026):** Support multiple personally owned links for the single owner starting in F-02 (for broad simulated testing and independent link management), while enforcing per-account MEGA eligibility before live use. | Keep a single linked account in the app. |
 | Friend's account | Keep the friend's link as an invite-only extension. Enable it only when the friend can authorize and revoke a method MEGA permits. | The friend can keep using their own reminder and sign in directly while delegation is unresolved. |
 | Account setup and recovery | Keep setup private and choose an owner recovery process before release. | Use a simpler owner-controlled recovery process if it protects access without public registration. |

@@ -7,6 +7,8 @@ uv run --locked mypy src manage.py
 
 export DJANGO_SECRET_KEY="$(openssl rand -hex 48)"
 export POSTGRES_PASSWORD="$(openssl rand -hex 32)"
+export CREDENTIAL_PUBLIC_KEY="$(uv run --locked python -c "import base64; from nacl.public import PrivateKey; print(base64.b64encode(bytes(PrivateKey.generate().public_key)).decode())")"
+export CREDENTIAL_KEY_VERSION="ci-v1"
 database="megalogin-qa-$(openssl rand -hex 8)"
 trap 'docker rm -fv "$database" >/dev/null 2>&1 || true' EXIT
 bash scripts/ci/postgres.sh "$database" runner
