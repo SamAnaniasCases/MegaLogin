@@ -23,6 +23,7 @@ INSTALLED_APPS = [
     "django.contrib.sessions",
     "django.contrib.staticfiles",
     "megalogin.accounts",
+    "megalogin.mega",
 ]
 MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware",
@@ -86,3 +87,6 @@ LOGIN_THROTTLE_MAX_ATTEMPTS = 5
 LOGIN_THROTTLE_WINDOW_SECONDS = 10 * 60
 LOGIN_THROTTLE_COOLDOWN_SECONDS = 10 * 60
 LOGIN_THROTTLE_MAX_BUCKETS = 1024
+
+CREDENTIAL_PUBLIC_KEY: str = os.environ.get("CREDENTIAL_PUBLIC_KEY", "")
+CREDENTIAL_KEY_VERSION: str = os.environ.get("CREDENTIAL_KEY_VERSION", "")
