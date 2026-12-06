@@ -1,20 +1,17 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable
-from functools import wraps
 from typing import Any, cast
 
-from django.conf import settings
 from django.contrib.auth import login, logout, update_session_auth_hash
 from django.contrib.auth.base_user import AbstractBaseUser
 from django.contrib.sessions.models import Session
-from django.http import HttpRequest, HttpResponseBase, HttpResponseForbidden
+from django.http import HttpRequest, HttpResponseBase
 from django.shortcuts import redirect, render
 from django.urls import reverse
-from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods, require_POST
 
+from megalogin.accounts.decorators import no_store, owner_required
 from megalogin.accounts.forms import (
     INVALID_CREDENTIALS_MESSAGE,
     OwnerLoginForm,
@@ -27,39 +24,35 @@ from megalogin.accounts.throttling import (
     is_login_throttled,
     record_login_failure,
 )
+from megalogin.mega.services import list_owner_mega_links
 
 logger = logging.getLogger("megalogin.accounts.security")
 
-
-def _no_store(
-    view_func: Callable[..., HttpResponseBase],
-) -> Callable[..., HttpResponseBase]:
-    cached_view = never_cache(view_func)
-
-    @wraps(view_func)
-    def _wrapped(request: HttpRequest, *args: Any, **kwargs: Any) -> HttpResponseBase:
-        response = cached_view(request, *args, **kwargs)
-        response["Cache-Control"] = "no-store, private"
-        return response
-
-    return _wrapped
+MEGA_STATUS_MESSAGES: dict[str, str] = {
+    "linked": "MEGA account linked. Verification is pending and automation remains disabled.",
+    "credentials_updated": "MEGA credentials updated. Verification is pending and automation remains disabled.",
+    "removed": "MEGA link removed and stored credentials deleted.",
+    "automation_disabled": "Automation remains disabled for this MEGA account.",
+}
 
 
-def _owner_required(
-    view_func: Callable[..., HttpResponseBase],
-) -> Callable[..., HttpResponseBase]:
-    @wraps(view_func)
-    def _wrapped(request: HttpRequest, *args: Any, **kwargs: Any) -> HttpResponseBase:
-        if not request.user.is_authenticated:
-            return redirect(settings.LOGIN_URL)
-        if not Owner.is_owner_user(request.user):
-            return HttpResponseForbidden(
-                "Access denied.",
-                content_type="text/plain",
-            )
-        return view_func(request, *args, **kwargs)
-
-    return _wrapped
+def build_dashboard_context(
+    request: HttpRequest,
+    *,
+    owner: Owner | None = None,
+    automation_error: str | None = None,
+) -> dict[str, Any]:
+    current_owner = owner if owner is not None else Owner.get_current()
+    mega_links = (
+        list_owner_mega_links(current_owner) if current_owner is not None else []
+    )
+    mega_status_key = request.GET.get("mega", "")
+    return {
+        "password_changed": request.GET.get("password_changed") == "1",
+        "mega_status_message": MEGA_STATUS_MESSAGES.get(mega_status_key),
+        "automation_error": automation_error,
+        "mega_links": mega_links,
+    }
 
 
 def _invalidate_other_sessions(request: HttpRequest, user_pk: Any) -> None:
@@ -83,7 +76,7 @@ def home(request: HttpRequest) -> HttpResponseBase:
     )
 
 
-@_no_store
+@no_store
 @require_http_methods(["GET", "POST"])
 def login_view(request: HttpRequest) -> HttpResponseBase:
     if Owner.is_owner_user(request.user):
@@ -115,19 +108,19 @@ def login_view(request: HttpRequest) -> HttpResponseBase:
     return render(request, "accounts/login.html", {"form": form})
 
 
-@_no_store
-@_owner_required
+@no_store
+@owner_required
 @require_http_methods(["GET"])
 def dashboard_view(request: HttpRequest) -> HttpResponseBase:
     return render(
         request,
         "accounts/dashboard.html",
-        {"password_changed": request.GET.get("password_changed") == "1"},
+        build_dashboard_context(request),
     )
 
 
-@_no_store
-@_owner_required
+@no_store
+@owner_required
 @require_http_methods(["GET", "POST"])
 def password_change_view(request: HttpRequest) -> HttpResponseBase:
     user = cast(AbstractBaseUser, request.user)
@@ -145,7 +138,7 @@ def password_change_view(request: HttpRequest) -> HttpResponseBase:
     return render(request, "accounts/password_change.html", {"form": form})
 
 
-@_no_store
+@no_store
 @require_POST
 def logout_view(request: HttpRequest) -> HttpResponseBase:
     was_owner = Owner.is_owner_user(request.user)
