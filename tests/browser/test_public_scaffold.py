@@ -29,7 +29,14 @@ def test_public_scaffold_in_chromium(live_server):
         expect(
             page.get_by_text("Live automation is disabled", exact=False)
         ).to_be_visible()
-        assert page.goto(f"{origin}/dashboard/").status == 403
+        dashboard_response = page.goto(f"{origin}/dashboard/")
+        assert dashboard_response is not None
+        assert dashboard_response.status == 200
+        assert page.url.endswith("/login/")
+        expect(page.get_by_role("heading", name="Sign in to MegaLogin")).to_be_visible()
+        expect(page.get_by_label("Username")).to_be_visible()
+        expect(page.get_by_label("Password")).to_be_visible()
+        expect(page.get_by_text("Signed in", exact=False)).to_have_count(0)
         assert page.goto(f"{origin}/signup/").status == 404
         assert not blocked_requests
         browser.close()
