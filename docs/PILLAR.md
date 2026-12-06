@@ -36,7 +36,7 @@ Once a month, MegaLogin would sign in to the owner's MEGA account, verify succes
 
 ## Project scope
 
-The project covers one free MEGA account owned by the user, its monthly account-activity check, and enough status information for the owner to respond when a check is missed or unverified.
+The project covers one or more eligible MEGA accounts owned by the single website owner (expanded from the original single-account baseline by explicit owner approval on 6 December 2026 to support broader simulated testing and personal multi-account management), their monthly account-activity checks, and enough status information for the owner to respond when a check is missed or unverified. For live MEGA operation, each linked account still requires independent policy eligibility under MEGA's terms, which restrict multiple free accounts per person.
 
 An invite to a trusted friend is a possible extension to private use. Their MEGA account must remain under their control, with explicit, revocable consent and a method MEGA permits. The extension remains proposed until its scope and access method are approved.
 
