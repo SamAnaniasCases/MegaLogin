@@ -20,6 +20,7 @@ MegaLogin is a private project for protecting the owner's MEGA account activity.
 ## Skill selection
 
 - Follow the user's explicit skill choice. Otherwise, prefer Superpowers for planning, implementation, debugging, and verification when workflows overlap. Use one primary workflow per task.
+- Keep skill usage lean: invoke skills only when they add clear value, skip heavy ceremony on straightforward tasks, and treat skills as guardrails rather than rigid templates that stifle creativity.
 - Check `.agents/skills/` for a project skill that fits the task. For module boundaries or terminology, read [codebase-design](.agents/skills/codebase-design/SKILL.md) or [domain-modeling](.agents/skills/domain-modeling/SKILL.md). For a throwaway experiment, use [prototype](.agents/skills/prototype/SKILL.md). For issue tracking or documentation, use the matching project skill when applicable.
 - Use `impeccable` for conventional frontend design when available. Use [openui](.agents/skills/openui/SKILL.md) only for OpenUI integration or model-generated interfaces.
 - Use [ask-matt](.agents/skills/ask-matt/SKILL.md) when the user asks for help choosing a Matt Pocock workflow. If an ignored project skill is missing from a checkout, consult [skills-lock.json](skills-lock.json) for its recorded source and use available skills to continue.

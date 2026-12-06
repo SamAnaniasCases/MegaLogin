@@ -1,10 +1,10 @@
 # Private owner access implementation plan
 
 - **Roadmap phase** [5. Personal app with simulated MEGA](../ROADMAP.md#phase-timeline)
-- **Status** In progress · local implementation and QA verified on 2026-12-06; hosted PR run pending
+- **Status** Done
 - **Created** 2026-12-05
 - **Last updated** 2026-12-06
-- **Completed** Pending hosted PR baseline run
+- **Completed** 2026-12-06
 
 **Goal** Let the owner create one website identity privately via the local console, sign in, open the owner-only dashboard, change their website password, and sign out—while keeping public registration closed, live MEGA disabled, and all PR CI checks green.
 
@@ -108,7 +108,7 @@
 - [x] Write failing tests in `tests/test_owner_sessions.py` for idle (30 min) and absolute (12 h) boundaries without sleeping, session key rotation on login, database session deletion on logout, throttle cooldown across new browser sessions, concurrent failed attempts, unknown usernames, cooldown recovery, stale bucket cleanup, keyed-digest storage (no raw username/IP persisted), and secret-canary checks confirming passwords and session IDs never appear in logs, error responses, or URLs.
 - [x] Implement server-side session deadline middleware and database-backed throttling with minimal allowlisted security event codes (`INFO`/`WARNING`, no credentials or session IDs).
 - [x] Update `tests/browser/test_public_scaffold.py` for the anonymous `/dashboard/` -> `/login/` redirect while keeping vendored CSS, signed-out/live-disabled copy, `/signup/` `404`, and zero external requests intact. Add `tests/browser/test_owner_journey.py` to exercise the full Chromium journey (anonymous redirect, invalid login, valid login, dashboard visibility, keyboard-navigable password change, sign-out, old password rejected, new password accepted, and empty `localStorage`/`sessionStorage`).
-- [ ] Update `README.md` with `bootstrap_owner` and the revised loopback HTTP smoke check. Run the full local and PR CI verification suite against disposable PostgreSQL 17 and verify all four GitHub Actions jobs (**Scaffold QA**, **Dependency audit**, **Secret scan**, **Image migration and scan**) plus **PR baseline** pass on the feature PR:
+- [x] Update `README.md` with `bootstrap_owner` and the revised loopback HTTP smoke check. Run the full local and PR CI verification suite against disposable PostgreSQL 17 and verify all four GitHub Actions jobs (**Scaffold QA**, **Dependency audit**, **Secret scan**, **Image migration and scan**) plus **PR baseline** pass on the feature PR:
 
 ```powershell
 uv sync --locked
@@ -123,7 +123,7 @@ uv run --locked python manage.py check --deploy --fail-level WARNING --settings=
 uv run --locked pytest -q
 ```
 
-**Evidence** 2026-12-06 (`00b6a64`, `68ef1a8`, plus final review fixes). Local verification against disposable PostgreSQL 17: `ruff format --check .` (39 files), `ruff check .`, `mypy src manage.py` (21 files), `manage.py check`, `manage.py check --deploy --fail-level WARNING --settings=megalogin.config.ci_deploy`, `makemigrations --check --dry-run`, and full `pytest -q` (53 passed, including both Playwright Chromium suites) all passed with zero warnings. `pip-audit --strict --no-deps --disable-pip` found zero vulnerabilities. Alpine 3.13 `Dockerfile` image (`sha256:0c0dfcd3a1e5b56d36189fddbe286a0205580a37e933986222df6df8b3487ee1`) built cleanly with `argon2-cffi==25.1.0` and applied all migrations (`accounts.0001_initial`, `accounts.0002_loginthrottle`) to a fresh empty PostgreSQL 17 container. Hosted GitHub Actions PR run (`PR baseline`) remains pending until the branch is pushed and a PR is opened.
+**Evidence** 2026-12-06 (`00b6a64`, `68ef1a8`, `83f9a12`, merged to `main` via PR #3 at `3d4a103`). Local verification against disposable PostgreSQL 17: `ruff format --check .` (39 files), `ruff check .`, `mypy src manage.py` (21 files), `manage.py check`, `manage.py check --deploy --fail-level WARNING --settings=megalogin.config.ci_deploy`, `makemigrations --check --dry-run`, and full `pytest -q` (53 passed, including both Playwright Chromium suites) all passed with zero warnings. `pip-audit --strict --no-deps --disable-pip` found zero vulnerabilities. Alpine 3.13 `Dockerfile` image (`sha256:0c0dfcd3a1e5b56d36189fddbe286a0205580a37e933986222df6df8b3487ee1`) built cleanly with `argon2-cffi==25.1.0` and applied all migrations (`accounts.0001_initial`, `accounts.0002_loginthrottle`) to a fresh empty PostgreSQL 17 container. Hosted GitHub Actions PR baseline passed all checks on `83f9a12` and PR #3 merged to `main` at `3d4a103`.
 
 ## Acceptance criteria and verification map
 
@@ -141,7 +141,7 @@ uv run --locked pytest -q
 - [x] AC-3 verified and recorded.
 - [x] AC-4 verified and recorded.
 - [x] AC-5 verified and recorded.
-- [ ] AC-6 verified and recorded (local QA, `pip-audit`, and Alpine container migration verified; hosted GitHub Actions PR run pending push/PR).
+- [x] AC-6 verified and recorded (local QA, `pip-audit`, Alpine container migration, and hosted GitHub Actions `PR baseline` all green on `83f9a12`; merged via PR #3 at `3d4a103`).
 
 ## Progress log
 
@@ -150,3 +150,4 @@ uv run --locked pytest -q
 | 2026-12-05 | Plan drafted | Scaffold baseline committed at `fcef877`. Owner-access tasks and checks await implementation. | Owner review. |
 | 2026-12-06 | Plan updated for PR CI baseline | Aligned dependencies with `main` (`36e6d1c`), specified actor-class behaviors, mapped ACs to verification steps, and documented scaffold/Chromium assertion changes vs preserved privacy checks. | Owner review and decision confirmation before implementation. |
 | 2026-12-06 | Tasks 1–3 implemented and locally verified | 53 pytest + Chromium tests, `ruff`, `mypy`, `check --deploy`, `pip-audit`, and Alpine image migration passed against disposable PostgreSQL 17; per-task and whole-branch reviews completed. | Push branch `feat/private-owner-access`, open PR, and confirm hosted GitHub Actions `PR baseline` passes (AC-6). |
+| 2026-12-06 | PR #3 merged to `main` (`3d4a103`) | Hosted GitHub Actions `PR baseline` passed on `83f9a12`, manual loopback browser preview verified, and F-01 merged to `main`. | Plan next Phase 5 milestone: F-02 (Linked MEGA account management with simulated MEGA). |
