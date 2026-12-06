@@ -8,7 +8,7 @@ Read the [project foundation](docs/PILLAR.md) for more about why MegaLogin exist
 
 ## Run the local scaffold
 
-The entry page shows the signed-out state. The dashboard is closed while owner authentication is under development. Live MEGA access is disabled.
+The entry page shows the signed-out state, and private routes require the bootstrapped owner account. Live MEGA access is disabled.
 
 Use PowerShell on Windows with uv, Docker Compose v2 or later and a running Linux container engine. Free loopback ports 55432 and 8000. From the checkout root, install the locked environment:
 
@@ -24,11 +24,12 @@ $env:POSTGRES_PASSWORD = (uv run --locked python -c "import secrets; print(secre
 $env:DJANGO_SECRET_KEY = (uv run --locked python -c "import secrets; print(secrets.token_urlsafe(64))")
 ```
 
-Start the database, apply migrations, run checks, and start the loopback-only development server. The `--insecure` option lets Django serve local static files with debug disabled.
+Start the database, apply migrations, bootstrap the single owner account (first run on a fresh database), run checks, and start the loopback-only development server. The `--insecure` option lets Django serve local static files with debug disabled.
 
 ```powershell
 docker compose up --wait -d db
 uv run --locked python manage.py migrate --noinput
+uv run --locked python manage.py bootstrap_owner
 uv run --locked python manage.py check
 uv run --locked pytest -q tests/test_scaffold.py
 uv run --locked python manage.py runserver 127.0.0.1:8000 --insecure --noreload
@@ -44,8 +45,8 @@ $asset = '/static/vendor/bootstrap/bootstrap.min.css'
 if (-not $page.Content.Contains($asset)) { throw 'Page is missing its local stylesheet' }
 $css = Invoke-WebRequest -UseBasicParsing "$root$asset"
 if ($css.StatusCode -ne 200 -or $css.Headers['Content-Type'] -notmatch 'text/css') { throw 'Stylesheet check failed' }
-$status = curl.exe --silent --output NUL --write-out '%{http_code}' "$root/dashboard/"
-if ($status -ne '403') { throw "Expected private route to return 403, got $status" }
+$headers = curl.exe --silent --dump-header - --output NUL "$root/dashboard/"
+if ($headers -notmatch 'HTTP/\S+ 302' -or $headers -notmatch '(?im)^Location:\s*/login/\s*$') { throw "Expected private route to redirect 302 to /login/, got: $headers" }
 ```
 
 Press Ctrl+C in the startup shell and run `docker compose down` there to stop PostgreSQL and retain its data volume.

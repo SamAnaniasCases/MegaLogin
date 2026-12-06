@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable
 from functools import wraps
 from typing import Any, cast
@@ -14,8 +15,20 @@ from django.urls import reverse
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods, require_POST
 
-from megalogin.accounts.forms import OwnerLoginForm, OwnerPasswordChangeForm
+from megalogin.accounts.forms import (
+    INVALID_CREDENTIALS_MESSAGE,
+    OwnerLoginForm,
+    OwnerPasswordChangeForm,
+)
+from megalogin.accounts.middleware import stamp_owner_session
 from megalogin.accounts.models import Owner
+from megalogin.accounts.throttling import (
+    clear_login_throttle,
+    is_login_throttled,
+    record_login_failure,
+)
+
+logger = logging.getLogger("megalogin.accounts.security")
 
 
 def _no_store(
@@ -77,12 +90,25 @@ def login_view(request: HttpRequest) -> HttpResponseBase:
         return redirect("dashboard")
 
     if request.method == "POST":
+        raw_username = request.POST.get("username", "")
+        if is_login_throttled(request, raw_username):
+            logger.warning("owner_login_throttled")
+            form = OwnerLoginForm(request=request)
+            form.cleaned_data = {}
+            form.add_error(None, INVALID_CREDENTIALS_MESSAGE)
+            return render(request, "accounts/login.html", {"form": form})
+
         form = OwnerLoginForm(request=request, data=request.POST)
         if form.is_valid():
             user = form.get_user()
             if user is not None:
+                clear_login_throttle(request, raw_username)
                 login(request, user)
+                stamp_owner_session(request)
+                logger.info("owner_login_succeeded")
                 return redirect("dashboard")
+        record_login_failure(request, raw_username)
+        logger.warning("owner_login_failed")
     else:
         form = OwnerLoginForm(request=request)
 
@@ -111,6 +137,7 @@ def password_change_view(request: HttpRequest) -> HttpResponseBase:
             updated_user = form.save()
             update_session_auth_hash(request, updated_user)
             _invalidate_other_sessions(request, updated_user.pk)
+            logger.info("owner_password_changed")
             return redirect(f"{reverse('dashboard')}?password_changed=1")
     else:
         form = OwnerPasswordChangeForm(user=user)
@@ -122,4 +149,5 @@ def password_change_view(request: HttpRequest) -> HttpResponseBase:
 @require_POST
 def logout_view(request: HttpRequest) -> HttpResponseBase:
     logout(request)
+    logger.info("owner_logout")
     return redirect("login")

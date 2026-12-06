@@ -4,6 +4,7 @@ from typing import Any
 
 from django.conf import settings
 from django.db import models
+from django.utils import timezone
 
 
 class Owner(models.Model):
@@ -41,3 +42,27 @@ class Owner(models.Model):
         if not getattr(user, "is_active", False):
             return False
         return cls.objects.filter(pk=cls.SINGLETON_PK, user_id=user.pk).exists()
+
+
+class LoginThrottle(models.Model):
+    SCOPE_ACCOUNT = "account"
+    SCOPE_SOURCE = "source"
+
+    scope = models.CharField(max_length=16)
+    key_digest = models.CharField(max_length=64)
+    window_started_at = models.DateTimeField()
+    failure_count = models.PositiveSmallIntegerField(default=0)
+    locked_until = models.DateTimeField(null=True, blank=True)
+    updated_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["scope", "key_digest"],
+                name="login_throttle_scope_key_unique",
+            ),
+        ]
+        indexes = [
+            models.Index(fields=["updated_at"], name="login_throttle_updated_idx"),
+            models.Index(fields=["locked_until"], name="login_throttle_locked_idx"),
+        ]
