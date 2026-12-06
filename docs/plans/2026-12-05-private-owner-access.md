@@ -1,10 +1,10 @@
 # Private owner access implementation plan
 
 - **Roadmap phase** [5. Personal app with simulated MEGA](../ROADMAP.md#phase-timeline)
-- **Status** Not started
+- **Status** In progress · local implementation and QA verified on 2026-12-06; hosted PR run pending
 - **Created** 2026-12-05
 - **Last updated** 2026-12-06
-- **Completed** Pending verification
+- **Completed** Pending hosted PR baseline run
 
 **Goal** Let the owner create one website identity privately via the local console, sign in, open the owner-only dashboard, change their website password, and sign out—while keeping public registration closed, live MEGA disabled, and all PR CI checks green.
 
@@ -56,7 +56,7 @@
 
 | Path | Change | Responsibility |
 | --- | --- | --- |
-| `src/megalogin/accounts/{__init__.py,apps.py,models.py,migrations/__init__.py,migrations/0001_initial.py}` | Create | Singleton `Owner` binding (`id = 1` check constraint + `OneToOneField` to user) and database-backed `LoginThrottle` state. |
+| `src/megalogin/accounts/{__init__.py,apps.py,models.py,migrations/__init__.py,migrations/0001_initial.py,migrations/0002_loginthrottle.py}` | Create | Singleton `Owner` binding (`id = 1` check constraint + `OneToOneField` to user) and database-backed `LoginThrottle` state. |
 | `src/megalogin/accounts/management/{__init__.py,commands/__init__.py,commands/bootstrap_owner.py}` | Create | Trusted interactive local setup, password validation, and atomic owner creation. |
 | `src/megalogin/accounts/{forms.py,views.py,urls.py,middleware.py,throttling.py}` | Create | Owner-only routes, authentication/password forms, sign-in rate limits, and server-side idle/absolute session deadlines. |
 | `src/megalogin/config/{settings.py,urls.py}`, `pyproject.toml`, `uv.lock` | Modify | Install `megalogin.accounts` and `argon2-cffi`; configure database sessions, auth/session middleware, template context processors, Argon2id-first password hashers, password validators, cookie flags, and routes. |
@@ -81,11 +81,11 @@
 
 **Interfaces** `uv run --locked python manage.py bootstrap_owner` prompts interactively for username and a hidden password with confirmation. Expose no password CLI argument and no HTTP setup route.
 
-- [ ] Write failing tests in `tests/test_owner_setup.py` covering successful creation, weak or mismatched passwords, an occupied username (including an existing superuser who must not become owner), repeat setup refusal, and competing PostgreSQL transactions. Assert a normal active non-staff/non-superuser account, Argon2id password hash prefix (`argon2$`), exactly one `Owner` row (`pk=1`), and rollback of the losing transaction.
-- [ ] Add `argon2-cffi` to `pyproject.toml` and refresh `uv.lock`. Register `megalogin.accounts`, configure `PASSWORD_HASHERS` with `Argon2PasswordHasher` first, and enable Django `AUTH_PASSWORD_VALIDATORS`. Implement `Owner` with fixed primary key `1`, a database `CheckConstraint` (`id=1`), and a `OneToOneField` to `AUTH_USER_MODEL`. Implement `bootstrap_owner` in a single atomic transaction using the operator's trusted local shell as setup authority.
-- [ ] Run `uv run --locked pytest -q tests/test_owner_setup.py`, `uv run --locked ruff format --check .`, `uv run --locked ruff check .`, and `uv run --locked mypy src manage.py`. Apply migrations both to an empty PostgreSQL 17 database and to an existing scaffold database with the original auth migrations already applied.
+- [x] Write failing tests in `tests/test_owner_setup.py` covering successful creation, weak or mismatched passwords, an occupied username (including an existing superuser who must not become owner), repeat setup refusal, and competing PostgreSQL transactions. Assert a normal active non-staff/non-superuser account, Argon2id password hash prefix (`argon2$`), exactly one `Owner` row (`pk=1`), and rollback of the losing transaction.
+- [x] Add `argon2-cffi` to `pyproject.toml` and refresh `uv.lock`. Register `megalogin.accounts`, configure `PASSWORD_HASHERS` with `Argon2PasswordHasher` first, and enable Django `AUTH_PASSWORD_VALIDATORS`. Implement `Owner` with fixed primary key `1`, a database `CheckConstraint` (`id=1`), and a `OneToOneField` to `AUTH_USER_MODEL`. Implement `bootstrap_owner` in a single atomic transaction using the operator's trusted local shell as setup authority.
+- [x] Run `uv run --locked pytest -q tests/test_owner_setup.py`, `uv run --locked ruff format --check .`, `uv run --locked ruff check .`, and `uv run --locked mypy src manage.py`. Apply migrations both to an empty PostgreSQL 17 database and to an existing scaffold database with the original auth migrations already applied.
 
-**Evidence** Pending.
+**Evidence** 2026-12-06 (`82a8087`). Locked `argon2-cffi==25.1.0` (`argon2-cffi-bindings==26.2.0`). `pytest -q tests/test_owner_setup.py tests/test_scaffold.py`: 18 passed (PostgreSQL 17, including concurrent setup race). Fresh and scaffold-upgrade migrations (`migrate --noinput`, `migrate accounts zero --noinput`, `migrate --noinput`), `ruff`, `mypy`, `manage.py check`, and `makemigrations --check` passed. Independent task review approved.
 
 ### Task 2 · Sign in, use the dashboard, change password, and sign out
 
@@ -93,11 +93,11 @@
 
 **Interfaces** `GET /`, `GET/POST /login/`, `GET /dashboard/`, `GET/POST /password/change/`, `POST /logout/`. Successful login redirects to fixed `/dashboard/`. Anonymous `/dashboard/` and `/password/change/` redirect (`302`) to `/login/`. Authenticated non-owners receive `403`. `/signup/` stays `404`.
 
-- [ ] Write failing tests in `tests/test_owner_access.py` for valid and invalid sign-in, non-owner sign-in rejection with generic error, anonymous redirect (`302` to `/login/` with no private body), authenticated non-owner `403` on `GET`/`POST` `/dashboard/` and `/password/change/`, access revoked after `POST /logout/`, CSRF rejection on `POST` routes, password change with correct and incorrect current password, other-session invalidation on password change, `Cache-Control: no-store` on private responses, and fixed post-login destination (ignoring `?next=https://example.com`). Update `tests/test_scaffold.py::test_private_dashboard_is_closed` for the login redirect contract while keeping all other scaffold assertions intact.
-- [ ] Enable `SessionMiddleware`, `AuthenticationMiddleware`, and template context processors in `settings.py`; configure `LOGIN_URL = "/login/"`, `SESSION_COOKIE_HTTPONLY = True`, and `SESSION_COOKIE_SAMESITE = "Lax"`. Implement owner-only views and forms using Django database sessions, CSRF protection, `update_session_auth_hash` (preserving current session while invalidating other owner sessions), generic sign-in errors, and `Cache-Control: no-store` headers. Add the sign-in link to `home.html` (no `<form` on `/`) and accessible templates with explicit labels and error summaries.
-- [ ] Run `uv run --locked pytest -q tests/test_owner_access.py tests/test_scaffold.py`, `uv run --locked python manage.py check --deploy --fail-level WARNING --settings=megalogin.config.ci_deploy`, `uv run --locked ruff check .`, and `uv run --locked mypy src manage.py`.
+- [x] Write failing tests in `tests/test_owner_access.py` for valid and invalid sign-in, non-owner sign-in rejection with generic error, anonymous redirect (`302` to `/login/` with no private body), authenticated non-owner `403` on `GET`/`POST` `/dashboard/` and `/password/change/`, access revoked after `POST /logout/`, CSRF rejection on `POST` routes, password change with correct and incorrect current password, other-session invalidation on password change, `Cache-Control: no-store` on private responses, and fixed post-login destination (ignoring `?next=https://example.com`). Update `tests/test_scaffold.py::test_private_dashboard_is_closed` for the login redirect contract while keeping all other scaffold assertions intact.
+- [x] Enable `SessionMiddleware`, `AuthenticationMiddleware`, and template context processors in `settings.py`; configure `LOGIN_URL = "/login/"`, `SESSION_COOKIE_HTTPONLY = True`, and `SESSION_COOKIE_SAMESITE = "Lax"`. Implement owner-only views and forms using Django database sessions, CSRF protection, `update_session_auth_hash` (preserving current session while invalidating other owner sessions), generic sign-in errors, and `Cache-Control: no-store` headers. Add the sign-in link to `home.html` (no `<form` on `/`) and accessible templates with explicit labels and error summaries.
+- [x] Run `uv run --locked pytest -q tests/test_owner_access.py tests/test_scaffold.py`, `uv run --locked python manage.py check --deploy --fail-level WARNING --settings=megalogin.config.ci_deploy`, `uv run --locked ruff check .`, and `uv run --locked mypy src manage.py`.
 
-**Evidence** Pending.
+**Evidence** 2026-12-06 (`05bd7d4`). `pytest -q tests/test_owner_access.py tests/test_scaffold.py tests/test_owner_setup.py`: 42 passed. `ruff`, `mypy`, `manage.py check`, `manage.py check --deploy --fail-level WARNING --settings=megalogin.config.ci_deploy`, and `makemigrations --check` passed with zero warnings. Independent task review approved.
 
 ### Task 3 · Enforce session/sign-in limits, Chromium journey, and PR CI verification
 
@@ -105,9 +105,9 @@
 
 **Interfaces** Server-enforced 30-minute idle and 12-hour absolute session deadlines. Sign-in throttling: 5 failed attempts per account or source within a 10-minute window triggers a 10-minute cooldown; blocked attempts do not extend the cooldown; direct peer address used for loopback deployment; keyed HMAC digests stored for throttle identifiers with bounded pruning.
 
-- [ ] Write failing tests in `tests/test_owner_sessions.py` for idle (30 min) and absolute (12 h) boundaries without sleeping, session key rotation on login, database session deletion on logout, throttle cooldown across new browser sessions, concurrent failed attempts, unknown usernames, cooldown recovery, stale bucket cleanup, keyed-digest storage (no raw username/IP persisted), and secret-canary checks confirming passwords and session IDs never appear in logs, error responses, or URLs.
-- [ ] Implement server-side session deadline middleware and database-backed throttling with minimal allowlisted security event codes (`INFO`/`WARNING`, no credentials or session IDs).
-- [ ] Update `tests/browser/test_public_scaffold.py` for the anonymous `/dashboard/` -> `/login/` redirect while keeping vendored CSS, signed-out/live-disabled copy, `/signup/` `404`, and zero external requests intact. Add `tests/browser/test_owner_journey.py` to exercise the full Chromium journey (anonymous redirect, invalid login, valid login, dashboard visibility, keyboard-navigable password change, sign-out, old password rejected, new password accepted, and empty `localStorage`/`sessionStorage`).
+- [x] Write failing tests in `tests/test_owner_sessions.py` for idle (30 min) and absolute (12 h) boundaries without sleeping, session key rotation on login, database session deletion on logout, throttle cooldown across new browser sessions, concurrent failed attempts, unknown usernames, cooldown recovery, stale bucket cleanup, keyed-digest storage (no raw username/IP persisted), and secret-canary checks confirming passwords and session IDs never appear in logs, error responses, or URLs.
+- [x] Implement server-side session deadline middleware and database-backed throttling with minimal allowlisted security event codes (`INFO`/`WARNING`, no credentials or session IDs).
+- [x] Update `tests/browser/test_public_scaffold.py` for the anonymous `/dashboard/` -> `/login/` redirect while keeping vendored CSS, signed-out/live-disabled copy, `/signup/` `404`, and zero external requests intact. Add `tests/browser/test_owner_journey.py` to exercise the full Chromium journey (anonymous redirect, invalid login, valid login, dashboard visibility, keyboard-navigable password change, sign-out, old password rejected, new password accepted, and empty `localStorage`/`sessionStorage`).
 - [ ] Update `README.md` with `bootstrap_owner` and the revised loopback HTTP smoke check. Run the full local and PR CI verification suite against disposable PostgreSQL 17 and verify all four GitHub Actions jobs (**Scaffold QA**, **Dependency audit**, **Secret scan**, **Image migration and scan**) plus **PR baseline** pass on the feature PR:
 
 ```powershell
@@ -123,7 +123,7 @@ uv run --locked python manage.py check --deploy --fail-level WARNING --settings=
 uv run --locked pytest -q
 ```
 
-**Evidence** Pending. Record versions, test counts, Chromium results, and PR CI run links without recording credentials or cookies.
+**Evidence** 2026-12-06 (`00b6a64`, `68ef1a8`, plus final review fixes). Local verification against disposable PostgreSQL 17: `ruff format --check .` (39 files), `ruff check .`, `mypy src manage.py` (21 files), `manage.py check`, `manage.py check --deploy --fail-level WARNING --settings=megalogin.config.ci_deploy`, `makemigrations --check --dry-run`, and full `pytest -q` (53 passed, including both Playwright Chromium suites) all passed with zero warnings. `pip-audit --strict --no-deps --disable-pip` found zero vulnerabilities. Alpine 3.13 `Dockerfile` image (`sha256:0c0dfcd3a1e5b56d36189fddbe286a0205580a37e933986222df6df8b3487ee1`) built cleanly with `argon2-cffi==25.1.0` and applied all migrations (`accounts.0001_initial`, `accounts.0002_loginthrottle`) to a fresh empty PostgreSQL 17 container. Hosted GitHub Actions PR run (`PR baseline`) remains pending until the branch is pushed and a PR is opened.
 
 ## Acceptance criteria and verification map
 
@@ -136,12 +136,12 @@ uv run --locked pytest -q
 | **AC-5 · Privacy, zero-leakage, and live-MEGA-disabled invariants.** No credentials or session IDs in logs, URLs, error pages, browser storage, or artifacts; zero external browser requests; live MEGA remains disabled; `check --deploy` has zero warnings. | `tests/test_scaffold.py`, `tests/test_owner_sessions.py`, `tests/browser/test_public_scaffold.py`, `tests/browser/test_owner_journey.py`, and `manage.py check --deploy --fail-level WARNING --settings=megalogin.config.ci_deploy`. |
 | **AC-6 · PR CI baseline green.** All four PR jobs (**Scaffold QA**, **Dependency audit**, **Secret scan**, **Image migration and scan**) and **PR baseline** pass on the feature PR using disposable PostgreSQL 17 and synthetic data; results are recorded in this plan and `docs/ROADMAP.md`. | Local `scripts/ci/{qa,secrets,image}.sh` + `pip-audit` and hosted GitHub Actions PR run on the owner-access branch. |
 
-- [ ] AC-1 verified and recorded.
-- [ ] AC-2 verified and recorded.
-- [ ] AC-3 verified and recorded.
-- [ ] AC-4 verified and recorded.
-- [ ] AC-5 verified and recorded.
-- [ ] AC-6 verified and recorded.
+- [x] AC-1 verified and recorded.
+- [x] AC-2 verified and recorded.
+- [x] AC-3 verified and recorded.
+- [x] AC-4 verified and recorded.
+- [x] AC-5 verified and recorded.
+- [ ] AC-6 verified and recorded (local QA, `pip-audit`, and Alpine container migration verified; hosted GitHub Actions PR run pending push/PR).
 
 ## Progress log
 
@@ -149,3 +149,4 @@ uv run --locked pytest -q
 | --- | --- | --- | --- |
 | 2026-12-05 | Plan drafted | Scaffold baseline committed at `fcef877`. Owner-access tasks and checks await implementation. | Owner review. |
 | 2026-12-06 | Plan updated for PR CI baseline | Aligned dependencies with `main` (`36e6d1c`), specified actor-class behaviors, mapped ACs to verification steps, and documented scaffold/Chromium assertion changes vs preserved privacy checks. | Owner review and decision confirmation before implementation. |
+| 2026-12-06 | Tasks 1–3 implemented and locally verified | 53 pytest + Chromium tests, `ruff`, `mypy`, `check --deploy`, `pip-audit`, and Alpine image migration passed against disposable PostgreSQL 17; per-task and whole-branch reviews completed. | Push branch `feat/private-owner-access`, open PR, and confirm hosted GitHub Actions `PR baseline` passes (AC-6). |

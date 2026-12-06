@@ -44,6 +44,8 @@ class Command(BaseCommand):
         username = self._read_input("Owner username: ").strip()
         if not username:
             raise CommandError("Username cannot be blank.")
+        if len(username) > 150:
+            raise CommandError("Username must be 150 characters or fewer.")
 
         if User.objects.filter(username=username).exists():
             raise CommandError(

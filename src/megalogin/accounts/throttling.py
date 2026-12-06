@@ -161,9 +161,13 @@ def record_login_failure(
                             any_locked = True
                         continue
                 except IntegrityError:
-                    bucket = LoginThrottle.objects.select_for_update().get(
-                        scope=scope, key_digest=digest
+                    bucket = (
+                        LoginThrottle.objects.select_for_update()
+                        .filter(scope=scope, key_digest=digest)
+                        .first()
                     )
+                    if bucket is None:
+                        continue
 
             if bucket.locked_until is not None and current_time < bucket.locked_until:
                 any_locked = True

@@ -46,7 +46,7 @@ if (-not $page.Content.Contains($asset)) { throw 'Page is missing its local styl
 $css = Invoke-WebRequest -UseBasicParsing "$root$asset"
 if ($css.StatusCode -ne 200 -or $css.Headers['Content-Type'] -notmatch 'text/css') { throw 'Stylesheet check failed' }
 $headers = curl.exe --silent --dump-header - --output NUL "$root/dashboard/"
-if ($headers -notmatch 'HTTP/\S+ 302' -or $headers -notmatch '(?im)^Location:\s*/login/\s*$') { throw "Expected private route to redirect 302 to /login/, got: $headers" }
+if (-not ($headers -match 'HTTP/\S+ 302') -or -not ($headers -match '(?im)^Location:\s*/login/\s*$')) { throw "Expected private route to redirect 302 to /login/, got: $headers" }
 ```
 
 Press Ctrl+C in the startup shell and run `docker compose down` there to stop PostgreSQL and retain its data volume.
