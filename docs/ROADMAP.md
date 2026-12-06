@@ -1,6 +1,6 @@
 # MegaLogin roadmap
 
-Last updated on **5 December 2026**. This is the project timeline and progress tracker. Phases show dependency order. Add target dates when the owner has agreed to them and record actual completion dates when evidence is available.
+Last updated on **6 December 2026**. This is the project timeline and progress tracker. Phases show dependency order. Add target dates when the owner has agreed to them and record actual completion dates when evidence is available.
 
 Use the [implementation plan template](plans/README.md) for work within each phase. Link active and completed plans from the relevant phase row. Keep task checklists and verification evidence in the plan file, and record milestone status here.
 
@@ -12,7 +12,7 @@ Use the [implementation plan template](plans/README.md) for work within each pha
 | 2. Functional scope | Done | Defined the seven baseline features. Additional personally owned accounts and friend invitations remain proposals. | [FEATURES.md](FEATURES.md) |
 | 3. Technical blueprint | Done | Chose a proposed cloud design with on-demand jobs because the owner has no always-on equipment. Identified security, cost, and MEGA assumptions to validate. | [TECH.md](TECH.md) |
 | 4. Feasibility validation | In progress | Checked provider capabilities and modeled the initial free-tier workload. Cloud dry run, final cost review, and MEGA confirmation remain open. | [VALIDATION.md](VALIDATION.md) records the separate gates and evidence. |
-| 5. Personal app with simulated MEGA | In progress | Local Django scaffold verified. Private owner setup, dashboard, simulated account and scheduling flows, history, and notices remain open. | [Scaffold startup and smoke checks](plans/2026-12-05-app-scaffold.md). Full owner workflows and failure tests are pending. |
+| 5. Personal app with simulated MEGA | In progress | [Baseline pull-request CI and QA](plans/2026-12-06-baseline-pr-ci-qa.md) awaits plan approval. [Private owner setup and access](plans/2026-12-05-private-owner-access.md) is the first feature queued to use the checks, subject to its own plan approval. Simulated account and scheduling flows, history, and notices follow. | [Verified scaffold startup and smoke checks](plans/2026-12-05-app-scaffold.md). PR run evidence and owner workflow tests are pending. |
 | 6. MEGA integration and release checks | Waiting on MEGA | Use a permitted integration only after validation. Verify scoped sign-out, authentication and MFA behavior, secret handling, and safe recovery. Rehearse backup restore and alerts. | The MEGA gate, measured cost check, security and failure tests, and restore rehearsal have evidence. |
 | 7. Private release and monitoring | Not started | Release for the single eligible owner account. Observe the first scheduled cycle, actual billing, and alert delivery. Keep the manual reminder until the service can be relied on. | First cycle and billing period reviewed, with service recovery instructions in place. |
 | 8. Optional account expansion | Deferred | Consider more eligible accounts owned by the same user first. Evaluate friend invitations separately if MEGA permits revocable delegation. | Explicit scope approval and provider eligibility evidence for each proposed extension. |
@@ -35,5 +35,6 @@ The hosting dry run and the MEGA policy inquiry can proceed independently. Conti
 | --- | --- | --- |
 | 5 December 2026 | Recorded the existing foundation, feature scope, and cloud architecture. Added validation evidence and an ordered phase tracker. | Resolve billing exposure for the dry run and obtain MEGA's response. |
 | 5 December 2026 | [Phase 5 scaffold](plans/2026-12-05-app-scaffold.md) passed locked installation, PostgreSQL migrations, seven tests and loopback HTTP checks from a clean export. | Private owner setup and access. Cloud and MEGA gates remain open. |
+| 6 December 2026 | Prepared the [baseline PR CI and QA plan](plans/2026-12-06-baseline-pr-ci-qa.md) for owner review. | Approve the baseline plan, then verify its checks before starting the private owner-access feature. |
 
 When a phase changes, update its status and add a dated progress entry linking to the deliverable or validation evidence. Record blockers where they affect the timeline. Update the governing document before promoting a scope change into an active phase.
