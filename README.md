@@ -5,3 +5,49 @@ MegaLogin is a personal project to help protect the photos and memories I keep i
 The idea is simple. Once a month, MegaLogin would sign in, immediately sign out, and let me know if I need to step in. The files stay untouched. That plan depends on MEGA confirming that it allows the automated sign-in and counts it as account activity.
 
 Read the [project foundation](docs/PILLAR.md) for more about why MegaLogin exists.
+
+## Run the local scaffold
+
+The entry page shows the signed-out state. The dashboard is closed while owner authentication is under development. Live MEGA access is disabled.
+
+Use PowerShell on Windows with uv, Docker Compose v2 or later and a running Linux container engine. Free loopback ports 55432 and 8000. From the checkout root, install the locked environment:
+
+```powershell
+uv python install 3.13
+uv sync --locked
+```
+
+On first use with an empty database volume, generate local secrets in the startup shell. Keep the database password in your password manager if you intend to reuse the volume. PostgreSQL sets the role password only when it initializes the volume. On subsequent starts, restore that password into the environment.
+
+```powershell
+$env:POSTGRES_PASSWORD = (uv run --locked python -c "import secrets; print(secrets.token_urlsafe(32))")
+$env:DJANGO_SECRET_KEY = (uv run --locked python -c "import secrets; print(secrets.token_urlsafe(64))")
+```
+
+Start the database, apply migrations, run checks, and start the loopback-only development server. The `--insecure` option lets Django serve local static files with debug disabled.
+
+```powershell
+docker compose up --wait -d db
+uv run --locked python manage.py migrate --noinput
+uv run --locked python manage.py check
+uv run --locked pytest -q
+uv run --locked python manage.py runserver 127.0.0.1:8000 --insecure --noreload
+```
+
+Open [the local site](http://127.0.0.1:8000/) or check it from a second PowerShell window:
+
+```powershell
+$root = 'http://127.0.0.1:8000'
+$page = Invoke-WebRequest -UseBasicParsing "$root/"
+if ($page.StatusCode -ne 200 -or $page.Content -notmatch 'MegaLogin' -or $page.Content -notmatch 'Signed out') { throw 'Signed-out page check failed' }
+$asset = '/static/vendor/bootstrap/bootstrap.min.css'
+if (-not $page.Content.Contains($asset)) { throw 'Page is missing its local stylesheet' }
+$css = Invoke-WebRequest -UseBasicParsing "$root$asset"
+if ($css.StatusCode -ne 200 -or $css.Headers['Content-Type'] -notmatch 'text/css') { throw 'Stylesheet check failed' }
+$status = curl.exe --silent --output NUL --write-out '%{http_code}' "$root/dashboard/"
+if ($status -ne '403') { throw "Expected private route to return 403, got $status" }
+```
+
+Press Ctrl+C in the startup shell and run `docker compose down` there to stop PostgreSQL and retain its data volume.
+
+Bootstrap 5.3.8 CSS and its MIT license are vendored in `src/megalogin/static/vendor/bootstrap/`. The browser loads the stylesheet from the local server. [Upstream release](https://github.com/twbs/bootstrap/releases/tag/v5.3.8)
