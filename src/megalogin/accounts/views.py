@@ -148,6 +148,8 @@ def password_change_view(request: HttpRequest) -> HttpResponseBase:
 @_no_store
 @require_POST
 def logout_view(request: HttpRequest) -> HttpResponseBase:
+    was_owner = Owner.is_owner_user(request.user)
     logout(request)
-    logger.info("owner_logout")
+    if was_owner:
+        logger.info("owner_logout")
     return redirect("login")
