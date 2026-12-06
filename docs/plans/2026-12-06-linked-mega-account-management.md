@@ -3,10 +3,10 @@
 > **For agentic workers:** REQUIRED SUB-SKILL: Use `superpowers:subagent-driven-development` (recommended) or `superpowers:executing-plans` to implement this plan task-by-task after owner approval. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 - **Roadmap phase** [5. Personal app with simulated MEGA](../ROADMAP.md#phase-timeline)
-- **Status** In progress
+- **Status** Done
 - **Created** 2026-12-06
 - **Last updated** 2026-12-06
-- **Completed** Pending verification
+- **Completed** 2026-12-06
 
 **Goal** Let the single website owner add, inspect, update credentials for, and remove one or more personally owned eligible MEGA accounts on the private dashboard—encrypting submitted credentials with PyNaCl sealed boxes using a web-only public key while keeping automation disabled and live MEGA access off.
 
@@ -198,7 +198,7 @@
   - Alpine `Dockerfile` build, PostgreSQL 17 container migration, and Trivy vulnerability scan (`scripts/ci/image.sh`)
 - [x] Record all verification results in this plan's **Evidence** sections and **Progress log**, mark completed criteria, and update [ROADMAP.md](../ROADMAP.md).
 
-**Evidence** 2026-12-06 (`74251ac` + final-review polish commit). All 11 local QA, security, and container checks passed: `ruff format --check .`, `ruff check .`, `mypy src manage.py`, `manage.py check`, `makemigrations --check --dry-run`, `migrate --noinput` & `migrate --check`, `check --deploy --fail-level WARNING --settings=megalogin.config.ci_deploy`, full `pytest -q` (137 passed including all Playwright Chromium suites), `pip-audit --strict` (0 vulns), Gitleaks (`main..HEAD` + clean checkout `dir`, 0 leaks), and Alpine `Dockerfile` build (`pynacl==1.6.2` `musllinux_1_2` wheel) + PostgreSQL 17 migration/check + Trivy (0 vulns). LF preserved on `.sh` scripts. Hosted GitHub Actions `PR baseline` pending PR push/merge.
+**Evidence** 2026-12-06 (`74251ac`, `5cd54cd`, merged to `main` via PR #4 at `38ed3fc`). All 11 local QA, security, and container checks passed: `ruff format --check .`, `ruff check .`, `mypy src manage.py`, `manage.py check`, `makemigrations --check --dry-run`, `migrate --noinput` & `migrate --check`, `check --deploy --fail-level WARNING --settings=megalogin.config.ci_deploy`, full `pytest -q` (137 passed including all Playwright Chromium suites), `pip-audit --strict` (0 vulns), Gitleaks (`main..HEAD` + clean checkout `dir`, 0 leaks), and Alpine `Dockerfile` build (`pynacl==1.6.2` `musllinux_1_2` wheel) + PostgreSQL 17 migration/check + Trivy (0 vulns). LF preserved on `.sh` scripts. Hosted GitHub Actions `PR baseline` passed on PR #4.
 
 ## Acceptance criteria
 
@@ -212,7 +212,7 @@
 | Anonymous visitors (`302 /login/`), authenticated non-owners (`403`), duplicate link attempts (`409` + PostgreSQL 17 unique constraint/concurrency), unknown link IDs (`404`), and missing/invalid key config (`manage.py check` failure + `503` rollback) behave as specified. | `tests/test_mega_crypto.py`, `tests/test_scaffold.py`, `tests/test_mega_models_services.py`, `tests/test_mega_views.py`. |
 | All F-01, scaffold, Chromium, QA, security, and Alpine container checks pass (`ruff`, `mypy`, `check --deploy`, PostgreSQL 17 migrations, `pytest`, `pip-audit`, Gitleaks, Alpine `Dockerfile` build/migrate/Trivy). | Full `scripts/ci/{qa,secrets,image}.sh` and `pip-audit` runs on disposable PostgreSQL 17 and hosted PR CI baseline. |
 
-- [x] All F-02 acceptance criteria above are verified locally with recorded evidence (hosted GitHub Actions `PR baseline` remains pending PR push/merge).
+- [x] All F-02 acceptance criteria above are verified with recorded local and hosted PR CI evidence (PR #4, `38ed3fc`).
 - [x] All existing F-01 and scaffold tests continue to pass.
 - [x] Live MEGA access remains disabled and Phase 4 gates (V-01 through V-03) remain explicitly open.
 
@@ -222,4 +222,5 @@
 | --- | --- | --- | --- |
 | 2026-12-06 | Plan drafted | Created F-02 implementation plan and linked from Phase 5 in [ROADMAP.md](../ROADMAP.md). | Owner review of plan and open decisions before starting implementation. |
 | 2026-12-06 | Scope expanded (Option B) | Owner explicitly approved supporting multiple personally owned MEGA links (P-01 folded into F-02) for broader simulated testing. Updated [PILLAR.md](../PILLAR.md), [FEATURES.md](../FEATURES.md), [TECH.md](../TECH.md), [ROADMAP.md](../ROADMAP.md), `AGENTS.md`, and this plan with opaque UUID routes (`/mega/links/*`) and cross-link isolation tests. | Confirm remaining 3 plan decisions and execution approach before implementation. |
-| 2026-12-06 | Tasks 1–4 implemented & verified locally | Implemented PyNaCl sealed-box crypto/checks (`d16d241`), PostgreSQL 17 models/migrations/services (`e4de741`), owner-only views/forms/UI (`b77a5d5`), and Chromium multi-link journey + CI/README updates (`74251ac`), plus final-review hardening. All 137 tests (including Chromium), `ruff`, `mypy`, `check --deploy`, `pip-audit`, Gitleaks, and Alpine `Dockerfile` build/PG17 migrate/Trivy passed locally. | Push branch, open PR, and verify hosted GitHub Actions `PR baseline` before merging to `main` and marking plan **Done**. |
+| 2026-12-06 | Tasks 1–4 implemented & verified locally | Implemented PyNaCl sealed-box crypto/checks (`d16d241`), PostgreSQL 17 models/migrations/services (`e4de741`), owner-only views/forms/UI (`b77a5d5`), and Chromium multi-link journey + CI/README updates (`74251ac`), plus final-review hardening (`5cd54cd`). All 137 tests (including Chromium), `ruff`, `mypy`, `check --deploy`, `pip-audit`, Gitleaks, and Alpine `Dockerfile` build/PG17 migrate/Trivy passed locally. | Push branch, open PR, and verify hosted GitHub Actions `PR baseline` before merging to `main` and marking plan **Done**. |
+| 2026-12-06 | Merged to `main` (PR #4) | Merged PR #4 (`38ed3fc`) with green hosted GitHub Actions `PR baseline` and all 137 passing tests. Plan marked **Done**. | Plan and implement F-03 (MEGA account verification with simulated MEGA). Phase 4 gates (V-01–V-03) remain open. |
