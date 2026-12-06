@@ -104,12 +104,12 @@
   - `decrypt_credential_envelope(ciphertext: bytes, *, private_key_b64: str, expected_owner_id: int, expected_link_id: str, expected_credential_version: int, expected_key_version: str) -> DecryptedCredentialEnvelope` (worker/test-only helper; takes explicit private key, never reads web settings)
 - `src/megalogin/mega/checks.py`: Django system checks `megalogin.mega.E001` (missing/invalid `CREDENTIAL_PUBLIC_KEY`), `megalogin.mega.E002` (missing/invalid `CREDENTIAL_KEY_VERSION`), and `megalogin.mega.E003` (`CREDENTIAL_PRIVATE_KEY` must not be exposed to the web settings environment).
 
-- [ ] Write failing tests in `tests/test_mega_crypto.py` covering: sealed-box round-trip with ephemeral X25519 keypair, non-deterministic ciphertext for identical inputs, plaintext password/email absent from raw ciphertext bytes, single-byte ciphertext tamper rejection, binding mismatch rejection for wrong `owner_id`, `link_id`, `credential_version`, or `key_version`, missing/malformed `CREDENTIAL_PUBLIC_KEY` (empty, non-base64, wrong byte length) and `CREDENTIAL_KEY_VERSION` raising `CredentialEncryptionConfigError` without echoing key or secret, and Django system check errors (`E001`/`E002`/`E003`). Update `tests/test_scaffold.py::test_missing_configuration` to cover all four required web env vars.
-- [ ] Run `uv run --locked pytest -q tests/test_mega_crypto.py tests/test_scaffold.py` and confirm the new tests fail.
-- [ ] Add `PyNaCl` to `pyproject.toml`, refresh `uv.lock`, register `megalogin.mega` in `INSTALLED_APPS`, wire `CREDENTIAL_PUBLIC_KEY` and `CREDENTIAL_KEY_VERSION` in `settings.py`, and implement `apps.py`, `crypto.py`, and `checks.py`.
-- [ ] Run `uv run --locked pytest -q tests/test_mega_crypto.py tests/test_scaffold.py`, `uv run --locked ruff format --check .`, `uv run --locked ruff check .`, and `uv run --locked mypy src manage.py`. Expected: all tests pass, zero lint/type errors.
+- [x] Write failing tests in `tests/test_mega_crypto.py` covering: sealed-box round-trip with ephemeral X25519 keypair, non-deterministic ciphertext for identical inputs, plaintext password/email absent from raw ciphertext bytes, single-byte ciphertext tamper rejection, binding mismatch rejection for wrong `owner_id`, `link_id`, `credential_version`, or `key_version`, missing/malformed `CREDENTIAL_PUBLIC_KEY` (empty, non-base64, wrong byte length) and `CREDENTIAL_KEY_VERSION` (empty, whitespace/invalid chars, >32 chars) raising `CredentialEncryptionConfigError` without echoing key or secret, and Django system check errors (`E001`/`E002`/`E003`). Update `tests/test_scaffold.py::test_missing_configuration` to cover all four required web env vars.
+- [x] Run `uv run --locked pytest -q tests/test_mega_crypto.py tests/test_scaffold.py` and confirm the new tests fail.
+- [x] Add `PyNaCl` to `pyproject.toml`, refresh `uv.lock`, register `megalogin.mega` in `INSTALLED_APPS`, wire `CREDENTIAL_PUBLIC_KEY` and `CREDENTIAL_KEY_VERSION` in `settings.py`, and implement `apps.py`, `crypto.py`, and `checks.py`.
+- [x] Run `uv run --locked pytest -q tests/test_mega_crypto.py tests/test_scaffold.py`, `uv run --locked ruff format --check .`, `uv run --locked ruff check .`, and `uv run --locked mypy src manage.py`. Expected: all tests pass, zero lint/type errors.
 
-**Evidence** Pending implementation.
+**Evidence** 2026-12-06 (`d16d241`, plus final-review low-order key hardening). Locked `pynacl==1.6.2`. `pytest -q tests/test_mega_crypto.py tests/test_scaffold.py`: 31 passed (32 after adding low-order Curve25519 key test). `ruff format --check .`, `ruff check .`, `mypy src manage.py`, and `manage.py check --deploy --fail-level WARNING --settings=megalogin.config.ci_deploy` passed. Independent task review approved.
 
 ### Task 2 · `MegaLink` and `MegaCredential` PostgreSQL 17 models, constraints, and services
 
@@ -129,7 +129,7 @@
     - `remove_mega_link(owner: Owner, *, link_id: uuid.UUID) -> None`
     - `set_mega_automation_enabled(owner: Owner, *, link_id: uuid.UUID, enabled: bool) -> MegaLink`
 
-- [ ] Write failing PostgreSQL 17 integration tests in `tests/test_mega_models_services.py` covering:
+- [x] Write failing PostgreSQL 17 integration tests in `tests/test_mega_models_services.py` covering:
   - Creating multiple distinct links for the same owner: each normalizes its email identifier, starts `pending_verification` + `disabled` + `current_credential_version=1`, stores an encrypted `MegaCredential` whose decrypted envelope binds `(owner.pk, str(link.pk), 1, key_version)`, and requires `eligibility_confirmed=True`.
   - Attempting a duplicate link (same normalized email, including case/whitespace variance) raises `DuplicateMegaLinkError`; concurrent `ThreadPoolExecutor` creation for the same email leaves exactly one link, while concurrent creation for two distinct emails succeeds with two independent links.
   - Database `CheckConstraint` rejects setting `automation_state="scheduled"` when unverified or when `verified_credential_version != current_credential_version`.
@@ -138,11 +138,11 @@
   - `remove_mega_link` on Link A deletes Link A's `MegaCredential` (ciphertext gone) and `MegaLink` atomically, leaves Link B and its ciphertext intact, makes zero external calls, and allows re-linking Link A's email afterward.
   - Missing or invalid encryption key config rolls back `create_mega_link` and `update_mega_link_credentials` atomically (previous ciphertext and version stay intact on failed update).
   - Security logger `megalogin.mega.security` emits allowlisted events (`mega_link_created`, `mega_credentials_updated`, `mega_link_removed`, `mega_automation_blocked`, `mega_credential_config_invalid`) with zero passwords, emails, or ciphertext.
-- [ ] Run `uv run --locked pytest -q tests/test_mega_models_services.py` and confirm failure.
-- [ ] Implement `models.py`, generate `0001_initial.py`, and implement `services.py`.
-- [ ] Run `uv run --locked python manage.py migrate --noinput`, `uv run --locked python manage.py makemigrations --check --dry-run`, `uv run --locked pytest -q tests/test_mega_models_services.py`, `uv run --locked ruff check .`, and `uv run --locked mypy src manage.py`. Also verify rollback/re-apply (`migrate mega zero --noinput` then `migrate --noinput`) on PostgreSQL 17.
+- [x] Run `uv run --locked pytest -q tests/test_mega_models_services.py` and confirm failure.
+- [x] Implement `models.py`, generate `0001_initial.py`, and implement `services.py`.
+- [x] Run `uv run --locked python manage.py migrate --noinput`, `uv run --locked python manage.py makemigrations --check --dry-run`, `uv run --locked pytest -q tests/test_mega_models_services.py`, `uv run --locked ruff check .`, and `uv run --locked mypy src manage.py`. Also verify rollback/re-apply (`migrate mega zero --noinput` then `migrate --noinput`) on PostgreSQL 17.
 
-**Evidence** Pending implementation.
+**Evidence** 2026-12-06 (`e4de741`). PostgreSQL 17 migrations (`migrate --noinput`, `migrate mega zero --noinput`, `migrate --noinput`, `makemigrations --check --dry-run`) clean. `pytest -q tests/test_mega_models_services.py tests/test_mega_crypto.py tests/test_scaffold.py`: 43 passed. `ruff`, `mypy` clean. Independent task review approved.
 
 ### Task 3 · Owner-only routes, forms, dashboard UI, and secret-canary web tests
 
@@ -157,18 +157,18 @@
   - `GET/POST /mega/links/<uuid:link_id>/remove/` (`mega_link_remove`)
   - `POST /mega/links/<uuid:link_id>/automation/` (`mega_link_automation`)
 
-- [ ] Write failing tests in `tests/test_mega_views.py` covering:
+- [x] Write failing tests in `tests/test_mega_views.py` covering:
   - Anonymous `GET`/`POST` to all `/mega/links/*` routes (both existing and unknown UUIDs) -> `302` to `/login/`, `Cache-Control: no-store`, zero private content.
   - Authenticated non-owner (regular user and superuser) `GET`/`POST` to all `/mega/links/*` routes -> `403`, `Cache-Control: no-store`, zero private content.
   - CSRF enforcement on all `POST` `/mega/links/*` routes (`403` without CSRF token).
   - Full owner multi-account flow via Django test client: dashboard empty state -> add Link A (`302 /dashboard/?mega=linked`) -> add Link B (`302 /dashboard/?mega=linked`) -> dashboard lists both Link A and Link B with independent eligibility, **Pending verification**, **Disabled**, credential version `1`, manual MEGA sign-in guidance, and never any password -> update Link A credentials with current MegaLogin password (`302 /dashboard/?mega=credentials_updated`, Link A version `2`, Link B remains version `1`, form password inputs blank on `GET`; wrong current MegaLogin password returns `200` form error, leaves version/ciphertext unchanged, and echoes neither password) -> remove Link A with current MegaLogin password (`302 /dashboard/?mega=removed`, Link A ciphertext gone, Link B intact; wrong current MegaLogin password returns `200` form error, leaves Link A intact, and echoes no password).
   - Conflict & error handling: `POST /mega/links/add/` with a duplicate normalized email returns `409 Conflict` with error alert and no echoed password; `POST /mega/links/<uuid>/automation/` with `action=enable` returns `409 Conflict` and keeps automation disabled; invalid/missing encryption key config on add/update returns `503 Service Unavailable`, rolls back DB, and echoes no password; unknown `link_id` for owner returns `404 Not Found`.
   - Secret-canary leakage test across add, invalid form submit, duplicate `409`, config-error `503`, credential update, remove, redirect `Location` headers, and captured `megalogin.mega.security` logs.
-- [ ] Run `uv run --locked pytest -q tests/test_mega_views.py` and confirm failure.
-- [ ] Extract `owner_required` and `no_store` to `src/megalogin/accounts/decorators.py`, implement `mega/{forms,views,urls}.py`, mount `mega.urls` in `config/urls.py`, update `dashboard_view` and `dashboard.html`, and create the three `templates/mega/*.html` templates.
-- [ ] Run `uv run --locked pytest -q tests/test_mega_views.py tests/test_owner_access.py tests/test_owner_sessions.py tests/test_owner_setup.py tests/test_scaffold.py`, `uv run --locked python manage.py check --deploy --fail-level WARNING --settings=megalogin.config.ci_deploy`, `uv run --locked ruff check .`, and `uv run --locked mypy src manage.py`.
+- [x] Run `uv run --locked pytest -q tests/test_mega_views.py` and confirm failure.
+- [x] Extract `owner_required` and `no_store` to `src/megalogin/accounts/decorators.py`, implement `mega/{forms,views,urls}.py`, mount `mega.urls` in `config/urls.py`, update `dashboard_view` and `dashboard.html`, and create the three `templates/mega/*.html` templates.
+- [x] Run `uv run --locked pytest -q tests/test_mega_views.py tests/test_owner_access.py tests/test_owner_sessions.py tests/test_owner_setup.py tests/test_scaffold.py`, `uv run --locked python manage.py check --deploy --fail-level WARNING --settings=megalogin.config.ci_deploy`, `uv run --locked ruff check .`, and `uv run --locked mypy src manage.py`.
 
-**Evidence** Pending implementation.
+**Evidence** 2026-12-06 (`b77a5d5`). 46 RED -> 46 GREEN in `tests/test_mega_views.py`; full non-browser suite 133 passed (all F-01 and scaffold tests preserved). `ruff`, `mypy`, and `manage.py check --deploy --fail-level WARNING --settings=megalogin.config.ci_deploy` passed. Independent task review approved.
 
 ### Task 4 · Playwright Chromium journey, CI/Alpine compatibility, and full verification
 
@@ -176,14 +176,14 @@
 
 **Interfaces** Full end-to-end owner browser journey in Chromium with zero external network requests (`restrict_to_server`), plus updated CI scripts and local setup instructions.
 
-- [ ] Write `tests/browser/test_mega_link_journey.py` exercising in Chromium (with `service_workers="block"` and external requests aborted):
+- [x] Write `tests/browser/test_mega_link_journey.py` exercising in Chromium (with `service_workers="block"` and external requests aborted):
   - Owner signs in -> `/dashboard/` shows `"Live automation is disabled"` and no linked accounts.
   - Owner adds two distinct synthetic MEGA accounts via labeled forms + keyboard -> `/dashboard/` displays both accounts with their identifiers, **Pending verification**, **Disabled**, credential version `1`, and unavailable automation notices.
   - Owner updates credentials on the first link -> verifies MEGA password and current MegaLogin password inputs are empty (`""`), submits current MegaLogin password and a new synthetic MEGA password -> `/dashboard/` shows version `2` on the first link while the second link stays at version `1`, both **Pending verification** and **Disabled**.
   - Owner removes the first link -> verifies confirmation page states the actual MEGA account stays untouched, enters current MegaLogin password and confirms removal -> `/dashboard/` shows only the second link remaining and PostgreSQL holds only the second link's `MegaCredential`.
   - Asserts throughout that none of the synthetic MEGA passwords appear in DOM text, HTML source, URL, `window.localStorage`, or `window.sessionStorage`, and `blocked_requests` is empty.
-- [ ] Update `scripts/ci/qa.sh`, `scripts/ci/image.sh`, and `README.md` to export ephemeral `CREDENTIAL_PUBLIC_KEY` and `CREDENTIAL_KEY_VERSION` (never `CREDENTIAL_PRIVATE_KEY`).
-- [ ] Run the full verification suite against disposable PostgreSQL 17 and verify Alpine image compatibility:
+- [x] Update `scripts/ci/qa.sh`, `scripts/ci/image.sh`, and `README.md` to export ephemeral `CREDENTIAL_PUBLIC_KEY` and `CREDENTIAL_KEY_VERSION` (never `CREDENTIAL_PRIVATE_KEY`).
+- [x] Run the full verification suite against disposable PostgreSQL 17 and verify Alpine image compatibility:
   - `uv sync --locked`
   - `uv run --locked ruff format --check .`
   - `uv run --locked ruff check .`
@@ -196,9 +196,9 @@
   - `pip-audit --strict --no-deps --disable-pip` against locked export
   - Gitleaks scan (`scripts/ci/secrets.sh`)
   - Alpine `Dockerfile` build, PostgreSQL 17 container migration, and Trivy vulnerability scan (`scripts/ci/image.sh`)
-- [ ] Record all verification results in this plan's **Evidence** sections and **Progress log**, mark completed criteria, and update [ROADMAP.md](../ROADMAP.md).
+- [x] Record all verification results in this plan's **Evidence** sections and **Progress log**, mark completed criteria, and update [ROADMAP.md](../ROADMAP.md).
 
-**Evidence** Pending implementation.
+**Evidence** 2026-12-06 (`74251ac` + final-review polish commit). All 11 local QA, security, and container checks passed: `ruff format --check .`, `ruff check .`, `mypy src manage.py`, `manage.py check`, `makemigrations --check --dry-run`, `migrate --noinput` & `migrate --check`, `check --deploy --fail-level WARNING --settings=megalogin.config.ci_deploy`, full `pytest -q` (137 passed including all Playwright Chromium suites), `pip-audit --strict` (0 vulns), Gitleaks (`main..HEAD` + clean checkout `dir`, 0 leaks), and Alpine `Dockerfile` build (`pynacl==1.6.2` `musllinux_1_2` wheel) + PostgreSQL 17 migration/check + Trivy (0 vulns). LF preserved on `.sh` scripts. Hosted GitHub Actions `PR baseline` pending PR push/merge.
 
 ## Acceptance criteria
 
@@ -212,9 +212,9 @@
 | Anonymous visitors (`302 /login/`), authenticated non-owners (`403`), duplicate link attempts (`409` + PostgreSQL 17 unique constraint/concurrency), unknown link IDs (`404`), and missing/invalid key config (`manage.py check` failure + `503` rollback) behave as specified. | `tests/test_mega_crypto.py`, `tests/test_scaffold.py`, `tests/test_mega_models_services.py`, `tests/test_mega_views.py`. |
 | All F-01, scaffold, Chromium, QA, security, and Alpine container checks pass (`ruff`, `mypy`, `check --deploy`, PostgreSQL 17 migrations, `pytest`, `pip-audit`, Gitleaks, Alpine `Dockerfile` build/migrate/Trivy). | Full `scripts/ci/{qa,secrets,image}.sh` and `pip-audit` runs on disposable PostgreSQL 17 and hosted PR CI baseline. |
 
-- [ ] All F-02 acceptance criteria above are verified with recorded evidence.
-- [ ] All existing F-01 and scaffold tests continue to pass.
-- [ ] Live MEGA access remains disabled and Phase 4 gates (V-01 through V-03) remain explicitly open.
+- [x] All F-02 acceptance criteria above are verified locally with recorded evidence (hosted GitHub Actions `PR baseline` remains pending PR push/merge).
+- [x] All existing F-01 and scaffold tests continue to pass.
+- [x] Live MEGA access remains disabled and Phase 4 gates (V-01 through V-03) remain explicitly open.
 
 ## Progress log
 
@@ -222,3 +222,4 @@
 | --- | --- | --- | --- |
 | 2026-12-06 | Plan drafted | Created F-02 implementation plan and linked from Phase 5 in [ROADMAP.md](../ROADMAP.md). | Owner review of plan and open decisions before starting implementation. |
 | 2026-12-06 | Scope expanded (Option B) | Owner explicitly approved supporting multiple personally owned MEGA links (P-01 folded into F-02) for broader simulated testing. Updated [PILLAR.md](../PILLAR.md), [FEATURES.md](../FEATURES.md), [TECH.md](../TECH.md), [ROADMAP.md](../ROADMAP.md), `AGENTS.md`, and this plan with opaque UUID routes (`/mega/links/*`) and cross-link isolation tests. | Confirm remaining 3 plan decisions and execution approach before implementation. |
+| 2026-12-06 | Tasks 1–4 implemented & verified locally | Implemented PyNaCl sealed-box crypto/checks (`d16d241`), PostgreSQL 17 models/migrations/services (`e4de741`), owner-only views/forms/UI (`b77a5d5`), and Chromium multi-link journey + CI/README updates (`74251ac`), plus final-review hardening. All 137 tests (including Chromium), `ruff`, `mypy`, `check --deploy`, `pip-audit`, Gitleaks, and Alpine `Dockerfile` build/PG17 migrate/Trivy passed locally. | Push branch, open PR, and verify hosted GitHub Actions `PR baseline` before merging to `main` and marking plan **Done**. |

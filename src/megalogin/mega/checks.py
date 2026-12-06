@@ -3,12 +3,11 @@ from typing import Any
 
 from django.conf import settings
 from django.core.checks import CheckMessage, Error, register
-from nacl.public import PublicKey
 
 from .crypto import (
     KEY_VERSION_PATTERN,
     CredentialEncryptionConfigError,
-    _decode_key_bytes,
+    validate_public_key_config,
 )
 
 
@@ -20,11 +19,7 @@ def check_credential_encryption_config(
 
     public_key_b64 = getattr(settings, "CREDENTIAL_PUBLIC_KEY", "")
     try:
-        _decode_key_bytes(
-            public_key_b64,
-            PublicKey.SIZE,
-            "Invalid CREDENTIAL_PUBLIC_KEY configuration.",
-        )
+        validate_public_key_config(public_key_b64, "check-probe-v1")
     except CredentialEncryptionConfigError:
         errors.append(
             Error(

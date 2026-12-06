@@ -346,3 +346,17 @@ def test_system_check_e003_when_private_key_present_in_web_env():
 
     assert [error.id for error in errors] == ["megalogin.mega.E003"]
     assert private_b64 not in errors[0].msg
+
+
+def test_low_order_zero_public_key_rejected_fail_closed():
+    zero_key_b64 = base64.b64encode(b"\x00" * 32).decode("ascii")
+    with pytest.raises(CredentialEncryptionConfigError) as exc_info:
+        validate_public_key_config(zero_key_b64, "v1")
+    assert zero_key_b64 not in str(exc_info.value)
+
+    with override_settings(
+        CREDENTIAL_PUBLIC_KEY=zero_key_b64,
+        CREDENTIAL_KEY_VERSION="v1",
+    ):
+        errors = run_checks()
+    assert [err.id for err in errors] == ["megalogin.mega.E001"]

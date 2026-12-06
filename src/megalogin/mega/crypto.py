@@ -5,6 +5,8 @@ import re
 from typing import TypedDict
 
 from django.conf import settings
+from nacl.exceptions import CryptoError
+from nacl.exceptions import RuntimeError as NaclRuntimeError
 from nacl.public import PrivateKey, PublicKey, SealedBox
 
 
@@ -55,7 +57,14 @@ def validate_public_key_config(
         raise CredentialEncryptionConfigError(
             "Invalid CREDENTIAL_KEY_VERSION configuration."
         )
-    return PublicKey(raw_bytes), key_version
+    public_key = PublicKey(raw_bytes)
+    try:
+        SealedBox(public_key).encrypt(b"")
+    except (CryptoError, NaclRuntimeError):
+        raise CredentialEncryptionConfigError(
+            "Invalid CREDENTIAL_PUBLIC_KEY configuration."
+        ) from None
+    return public_key, key_version
 
 
 def encrypt_credential_envelope(
@@ -91,7 +100,12 @@ def encrypt_credential_envelope(
     plaintext = json.dumps(payload, separators=(",", ":"), sort_keys=True).encode(
         "utf-8"
     )
-    ciphertext = SealedBox(public_key).encrypt(plaintext)
+    try:
+        ciphertext = SealedBox(public_key).encrypt(plaintext)
+    except (CryptoError, NaclRuntimeError):
+        raise CredentialEncryptionConfigError(
+            "Invalid CREDENTIAL_PUBLIC_KEY configuration."
+        ) from None
     return bytes(ciphertext), validated_key_version
 
 
@@ -112,10 +126,10 @@ def decrypt_credential_envelope(
     plaintext = SealedBox(PrivateKey(raw_private_key)).decrypt(ciphertext)
     try:
         decoded = json.loads(plaintext.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+    except (UnicodeDecodeError, json.JSONDecodeError):
         raise CredentialEnvelopeBindingError(
             "Malformed credential envelope payload."
-        ) from exc
+        ) from None
 
     if not isinstance(decoded, dict):
         raise CredentialEnvelopeBindingError("Malformed credential envelope payload.")

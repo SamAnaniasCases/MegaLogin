@@ -51,7 +51,10 @@ def normalize_mega_identifier(raw_identifier: str) -> tuple[str, str]:
         _EMAIL_VALIDATOR(display_identifier)
     except ValidationError as exc:
         raise ValueError("Enter a valid MEGA account email address.") from exc
-    return display_identifier, display_identifier.casefold()
+    normalized = display_identifier.casefold()
+    if len(normalized) > 254:
+        raise ValueError("Enter a valid MEGA account email address.")
+    return display_identifier, normalized
 
 
 def _is_duplicate_link_integrity_error(exc: IntegrityError) -> bool:

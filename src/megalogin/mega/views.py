@@ -195,4 +195,4 @@ def link_automation_view(
             status=409,
         )
 
-    return redirect(f"{reverse('dashboard')}?mega=automation_disabled")
+    return redirect("dashboard")
