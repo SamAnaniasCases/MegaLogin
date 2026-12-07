@@ -69,8 +69,10 @@
                     <dd class="col-sm-8">
                       {{ link.get_automation_state_display }}
                       <div class="form-text mt-1">
-                        {% if link.verification_state == "verified" %}
-                          Automation remains unavailable until monthly scheduling (F-06) and MEGA policy confirmation (V-03) are complete. Verification alone does not establish unattended feasibility or inactivity credit. For now, sign in to MEGA manually.
+                        {% if entry.schedule_enabled %}
+                          Simulated monthly scheduling is active (MEGA_MODE=simulated, zero live MEGA calls). Live MEGA execution remains off pending policy confirmation (V-03); for now, sign in to MEGA manually.
+                        {% elif link.verification_state == "verified" %}
+                          Configure and enable a simulated monthly schedule below (MEGA_MODE=simulated, zero live MEGA calls). Verification alone does not establish unattended feasibility or inactivity credit. Live MEGA execution remains off pending policy confirmation (V-03). For now, sign in to MEGA manually.
                         {% else %}
                           Automation is unavailable until account verification (F-03) and MEGA policy confirmation are complete. For now, sign in to MEGA manually.
                         {% endif %}
@@ -81,6 +83,13 @@
                       Credential version {{ link.current_credential_version }}
                       (updated {{ link.credentials_updated_at|date:"Y-m-d H:i T" }})
                     </dd>
+                    <dt class="col-sm-4">Monthly schedule</dt>
+                    <dd class="col-sm-8">
+                      <div>{{ entry.schedule_summary_label }}</div>
+                      <div class="form-text mt-1">{{ entry.schedule_detail_text }}</div>
+                    </dd>
+                    <dt class="col-sm-4">Last successful scheduled run</dt>
+                    <dd class="col-sm-8">{{ entry.last_successful_run_text }}</dd>
                     {% if entry.latest_attempt %}
                       <dt class="col-sm-4">Latest verification</dt>
                       <dd class="col-sm-8">
@@ -121,6 +130,16 @@
                       {% csrf_token %}
                       <button type="submit" class="btn btn-primary btn-sm"{% if entry.has_active_attempt %} disabled{% endif %}>{{ entry.verify_button_label }}</button>
                     </form>
+                    <a class="btn btn-outline-primary btn-sm" href="{% url 'mega_link_schedule' link.pk %}">{% if entry.has_schedule %}Edit schedule{% else %}Configure schedule{% endif %}</a>
+                    {% if entry.can_enable_schedule %}
+                      <a class="btn btn-outline-success btn-sm" href="{% url 'mega_link_schedule_enable' link.pk %}">Enable schedule</a>
+                    {% endif %}
+                    {% if entry.schedule_enabled %}
+                      <form method="post" action="{% url 'mega_link_schedule_disable' link.pk %}" class="m-0">
+                        {% csrf_token %}
+                        <button type="submit" class="btn btn-outline-warning btn-sm">Disable schedule</button>
+                      </form>
+                    {% endif %}
                     <a class="btn btn-outline-primary btn-sm" href="{% url 'mega_link_credentials' link.pk %}">Update credentials</a>
                     <a class="btn btn-outline-danger btn-sm" href="{% url 'mega_link_remove' link.pk %}">Remove link</a>
                   </div>

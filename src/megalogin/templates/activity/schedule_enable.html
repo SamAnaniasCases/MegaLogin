@@ -1,0 +1,85 @@
+{% load static %}
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Enable simulated monthly schedule · MegaLogin</title>
+  <link rel="stylesheet" href="{% static 'vendor/bootstrap/bootstrap.min.css' %}">
+</head>
+<body>
+  <main class="container py-5" style="max-width: 38rem;">
+    <h1 class="mb-3">Enable simulated monthly schedule</h1>
+    <p class="text-body-secondary">
+      Review the effective next run for <strong>{{ link.display_identifier }}</strong> before confirming.
+    </p>
+    <div class="alert alert-info" role="status">
+      Phase 5 monthly scheduling runs in simulated mode (<code>MEGA_MODE=simulated</code>) with zero live MEGA calls.
+      Live MEGA execution remains off while Phase 4 validation gate V-03 is open.
+      To keep your MEGA account active today,
+      <a href="https://mega.nz/login" rel="noopener noreferrer" target="_blank">sign in directly through MEGA</a>.
+    </div>
+
+    {% if form.errors %}
+      <div class="alert alert-danger" role="alert">
+        {% for error in form.non_field_errors %}
+          <p class="mb-0">{{ error }}</p>
+        {% endfor %}
+        {% for field in form %}
+          {% for error in field.errors %}
+            <p class="mb-0">{{ field.label }}: {{ error }}</p>
+          {% endfor %}
+        {% endfor %}
+      </div>
+    {% endif %}
+
+    <section id="schedule-enable-preview" class="card border-primary mb-4" aria-labelledby="schedule-enable-preview-heading">
+      <div class="card-body">
+        <h2 id="schedule-enable-preview-heading" class="h5 card-title">Schedule preview</h2>
+        <dl class="row mb-3">
+          <dt class="col-sm-5">Preferred day</dt>
+          <dd class="col-sm-7">{{ preview.preferred_day }}</dd>
+          <dt class="col-sm-5">IANA time zone</dt>
+          <dd class="col-sm-7">{{ preview.time_zone }}</dd>
+          <dt class="col-sm-5">Effective next run (local)</dt>
+          <dd class="col-sm-7">{{ preview.local_datetime_text }}</dd>
+          <dt class="col-sm-5">UTC equivalent</dt>
+          <dd class="col-sm-7">{{ preview.utc_datetime_text }}</dd>
+          <dt class="col-sm-5">Effective monthly period</dt>
+          <dd class="col-sm-7">{{ preview.effective_local_period }}</dd>
+          <dt class="col-sm-5">Execution mode</dt>
+          <dd class="col-sm-7">Simulated only (<code>MEGA_MODE=simulated</code>, zero live MEGA calls; V-03 live execution off)</dd>
+        </dl>
+        {% if preview.clamping_note %}
+          <p class="small mb-2">{{ preview.clamping_note }}</p>
+        {% endif %}
+        {% if preview.dst_note %}
+          <p class="small mb-2">{{ preview.dst_note }}</p>
+        {% endif %}
+        {% if preview.rollover_note %}
+          <p class="small mb-2">{{ preview.rollover_note }}</p>
+        {% endif %}
+      </div>
+    </section>
+
+    {% if preview.can_enable %}
+      <form method="post" action="{% url 'mega_link_schedule_enable' link.pk %}" novalidate>
+        {% csrf_token %}
+        {{ form.expected_revision }}
+        <div class="d-flex flex-wrap align-items-center gap-3">
+          <button type="submit" class="btn btn-success">Confirm and enable schedule</button>
+          <a href="{% url 'dashboard' %}">Cancel</a>
+        </div>
+      </form>
+    {% else %}
+      <div class="alert alert-warning" role="alert">
+        {{ preview.enable_blocked_reason }}
+      </div>
+      <div class="d-flex flex-wrap align-items-center gap-3">
+        <a class="btn btn-outline-secondary" href="{% url 'dashboard' %}">Back to dashboard</a>
+        <a href="{% url 'mega_link_schedule' link.pk %}">Edit schedule preferences</a>
+      </div>
+    {% endif %}
+  </main>
+</body>
+</html>

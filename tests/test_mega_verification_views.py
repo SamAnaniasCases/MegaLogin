@@ -285,9 +285,10 @@ def test_dashboard_confirmed_verification_and_automation_still_blocked(
         in html
     )
     assert (
-        "Automation remains unavailable until monthly scheduling (F-06) and MEGA policy "
-        "confirmation (V-03) are complete. Verification alone does not establish unattended "
-        "feasibility or inactivity credit. For now, sign in to MEGA manually." in html
+        "Configure and enable a simulated monthly schedule below (MEGA_MODE=simulated, "
+        "zero live MEGA calls). Verification alone does not establish unattended "
+        "feasibility or inactivity credit. Live MEGA execution remains off pending policy "
+        "confirmation (V-03). For now, sign in to MEGA manually." in html
     )
     assert ">Reverify account</button>" in html
     assert "disabled>Reverify account</button>" not in html

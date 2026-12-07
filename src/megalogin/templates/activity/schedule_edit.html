@@ -1,0 +1,133 @@
+{% load static %}
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Monthly schedule · MegaLogin</title>
+  <link rel="stylesheet" href="{% static 'vendor/bootstrap/bootstrap.min.css' %}">
+</head>
+<body>
+  <main class="container py-5" style="max-width: 38rem;">
+    <h1 class="mb-3">Monthly schedule</h1>
+    <p class="text-body-secondary">
+      Configure the monthly preferred day and IANA time zone for <strong>{{ link.display_identifier }}</strong>.
+    </p>
+    <div class="alert alert-info" role="status">
+      Phase 5 monthly scheduling runs in simulated mode (<code>MEGA_MODE=simulated</code>) with zero live MEGA calls.
+      Live MEGA execution remains off while Phase 4 validation gate V-03 is open.
+      To keep your MEGA account active today,
+      <a href="https://mega.nz/login" rel="noopener noreferrer" target="_blank">sign in directly through MEGA</a>.
+    </div>
+
+    {% if current_schedule %}
+      <section class="card mb-4" aria-labelledby="current-schedule-heading">
+        <div class="card-body">
+          <h2 id="current-schedule-heading" class="h6 card-title">Current saved schedule</h2>
+          <dl class="row mb-0 small">
+            <dt class="col-sm-5">Status</dt>
+            <dd class="col-sm-7">{{ current_schedule.status_label }}</dd>
+            <dt class="col-sm-5">Preferred day</dt>
+            <dd class="col-sm-7">{{ current_schedule.preferred_day }}</dd>
+            <dt class="col-sm-5">IANA time zone</dt>
+            <dd class="col-sm-7">{{ current_schedule.time_zone }}</dd>
+            <dt class="col-sm-5">Next planned run</dt>
+            <dd class="col-sm-7">{{ current_schedule.next_run_text }}</dd>
+            <dt class="col-sm-5">Last successful scheduled run</dt>
+            <dd class="col-sm-7">{{ current_schedule.last_run_text }}</dd>
+          </dl>
+        </div>
+      </section>
+    {% endif %}
+
+    {% if form.errors %}
+      <div class="alert alert-danger" role="alert">
+        {% for error in form.non_field_errors %}
+          <p class="mb-0">{{ error }}</p>
+        {% endfor %}
+        {% for field in form %}
+          {% for error in field.errors %}
+            <p class="mb-0">{{ field.label }}: {{ error }}</p>
+          {% endfor %}
+        {% endfor %}
+      </div>
+    {% endif %}
+
+    <form method="post" action="{% url 'mega_link_schedule' link.pk %}" novalidate>
+      {% csrf_token %}
+      {{ form.expected_revision }}
+      <div class="mb-3">
+        <label class="form-label" for="{{ form.preferred_day.id_for_label }}">{{ form.preferred_day.label }}</label>
+        {{ form.preferred_day }}
+        <div class="form-text">
+          Day 1–31 in your selected time zone. Months with fewer days clamp to the last day of that month and later months return to your preferred day.
+        </div>
+      </div>
+      <div class="mb-3">
+        <label class="form-label" for="{{ form.time_zone.id_for_label }}">{{ form.time_zone.label }}</label>
+        {{ form.time_zone }}
+        <div class="form-text">
+          Exact IANA time zone used to resolve 09:00 local time, independent of device or server time zones.
+        </div>
+      </div>
+      <div class="form-check mb-4">
+        {{ form.enable_now }}
+        <label class="form-check-label" for="{{ form.enable_now.id_for_label }}">{{ form.enable_now.label }}</label>
+        <div class="form-text">
+          Only accounts with verified current credentials can enable simulated scheduling.
+        </div>
+      </div>
+
+      <div class="d-flex flex-wrap align-items-center gap-3 mb-4">
+        <button type="submit" name="intent" value="preview" class="btn btn-primary">Preview schedule</button>
+        <a href="{% url 'dashboard' %}">Cancel</a>
+      </div>
+
+      {% if preview %}
+        <section id="schedule-preview" class="card border-primary" aria-labelledby="schedule-preview-heading">
+          <div class="card-body">
+            <h2 id="schedule-preview-heading" class="h5 card-title">Schedule preview</h2>
+            <dl class="row mb-3">
+              <dt class="col-sm-5">Preferred day</dt>
+              <dd class="col-sm-7">{{ preview.preferred_day }}</dd>
+              <dt class="col-sm-5">IANA time zone</dt>
+              <dd class="col-sm-7">{{ preview.time_zone }}</dd>
+              <dt class="col-sm-5">Effective next run (local)</dt>
+              <dd class="col-sm-7">{{ preview.local_datetime_text }}</dd>
+              <dt class="col-sm-5">UTC equivalent</dt>
+              <dd class="col-sm-7">{{ preview.utc_datetime_text }}</dd>
+              <dt class="col-sm-5">Effective monthly period</dt>
+              <dd class="col-sm-7">{{ preview.effective_local_period }}</dd>
+              <dt class="col-sm-5">Execution mode</dt>
+              <dd class="col-sm-7">Simulated only (<code>MEGA_MODE=simulated</code>, zero live MEGA calls; V-03 live execution off)</dd>
+            </dl>
+            {% if preview.clamping_note %}
+              <p class="small mb-2">{{ preview.clamping_note }}</p>
+            {% endif %}
+            {% if preview.dst_note %}
+              <p class="small mb-2">{{ preview.dst_note }}</p>
+            {% endif %}
+            {% if preview.rollover_note %}
+              <p class="small mb-2">{{ preview.rollover_note }}</p>
+            {% endif %}
+            {% if not preview.can_enable %}
+              {% if preview.enable_now_requested %}
+                <div class="alert alert-warning" role="alert">
+                  {{ preview.enable_blocked_reason }} Leave enabling unchecked to save your preferred day and time zone paused.
+                </div>
+              {% else %}
+                <div class="alert alert-secondary" role="status">
+                  {{ preview.enable_blocked_reason }} You can save your preferred day and time zone now while keeping the schedule paused.
+                </div>
+              {% endif %}
+            {% endif %}
+            <div class="d-flex flex-wrap align-items-center gap-3">
+              <button type="submit" name="intent" value="confirm" class="btn btn-success">Confirm and save schedule</button>
+            </div>
+          </div>
+        </section>
+      {% endif %}
+    </form>
+  </main>
+</body>
+</html>
