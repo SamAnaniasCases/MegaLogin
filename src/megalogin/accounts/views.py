@@ -122,9 +122,11 @@ def build_mega_link_display_entry(
         or latest_attempt.claimed_at
         or latest_attempt.requested_at
     )
-    stale_notice = (
-        _STALE_CREDENTIAL_NOTICE if latest_attempt.stale_credential_result else ""
+    is_stale_result = latest_attempt.stale_credential_result or (
+        latest_attempt.status == MegaVerificationAttempt.STATUS_COMPLETED
+        and latest_attempt.credential_version != link.current_credential_version
     )
+    stale_notice = _STALE_CREDENTIAL_NOTICE if is_stale_result else ""
     open_session_warning = latest_attempt.failure_code in (
         "signout_failed",
         "signout_unconfirmed",
@@ -163,7 +165,7 @@ def build_mega_link_display_entry(
         alert_level = "info"
         show_manual_mega_link = False
     elif outcome == MegaVerificationAttempt.OUTCOME_SUCCESSFUL:
-        if latest_attempt.stale_credential_result:
+        if is_stale_result:
             status_label = "Superseded"
             guidance_message = ""
             alert_level = "info"

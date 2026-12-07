@@ -450,6 +450,13 @@ def test_dashboard_renders_distinct_failure_and_warning_states(
     assert existing_link.verification_state != MegaLink.VERIFICATION_VERIFIED
 
 
+def _card_for(html: str, email: str) -> str:
+    cards = html.split('<article class="card">')[1:]
+    matches = [card for card in cards if email in card]
+    assert len(matches) == 1
+    return matches[0]
+
+
 @pytest.mark.django_db
 def test_dashboard_decryption_binding_cancelled_interrupted_and_unknown_fallback(
     client, owner_user, owner, keypair_b64
@@ -466,13 +473,6 @@ def test_dashboard_decryption_binding_cancelled_interrupted_and_unknown_fallback
         adapter=SimulatedMegaAdapter(default_scenario=SimulatedScenario.CONFIRMED),
         link_id=link_decrypt.pk,
     )
-    html = client.get("/dashboard/").content.decode()
-    assert (
-        "Stored credentials could not be verified safely. Update credentials for this account "
-        "and try verifying again." in html
-    )
-    assert "Sign-in: Not attempted" in html
-    assert "Sign-out: Not attempted" in html
 
     # 2. Binding mismatch
     link_bind = _create_link(owner, public_b64, email="bind-fail@example.test")
@@ -485,11 +485,6 @@ def test_dashboard_decryption_binding_cancelled_interrupted_and_unknown_fallback
         private_key_b64=private_b64,
         adapter=SimulatedMegaAdapter(default_scenario=SimulatedScenario.CONFIRMED),
         link_id=link_bind.pk,
-    )
-    html = client.get("/dashboard/").content.decode()
-    assert (
-        "Stored credentials could not be verified safely. Update credentials for this account "
-        "and try verifying again." in html
     )
 
     # 3. Cancelled by credential update
@@ -504,11 +499,6 @@ def test_dashboard_decryption_binding_cancelled_interrupted_and_unknown_fallback
             link_id=link_cancel.pk,
             new_password="Updated-Secret-After-Queue-2026!",
         )
-    html = client.get("/dashboard/").content.decode()
-    assert (
-        "Previous verification attempt was cancelled because credentials were updated."
-        in html
-    )
 
     # 4. Worker interrupted + unmapped failure_code never leaks verbatim
     link_interrupted = _create_link(owner, public_b64, email="interrupted@example.test")
@@ -533,12 +523,140 @@ def test_dashboard_decryption_binding_cancelled_interrupted_and_unknown_fallback
         failure_code="raw_unexpected_internal_code_canary",
         finished_at=timezone.now(),
     )
+
     html = client.get("/dashboard/").content.decode()
+    assert "raw_unexpected_internal_code_canary" not in html
+
+    decrypt_card = _card_for(html, "decrypt-fail@example.test")
+    assert (
+        "Stored credentials could not be verified safely. Update credentials for this account "
+        "and try verifying again." in decrypt_card
+    )
+    assert "Sign-in: Not attempted" in decrypt_card
+    assert "Sign-out: Not attempted" in decrypt_card
+
+    bind_card = _card_for(html, "bind-fail@example.test")
+    assert (
+        "Stored credentials could not be verified safely. Update credentials for this account "
+        "and try verifying again." in bind_card
+    )
+    assert "Sign-in: Not attempted" in bind_card
+    assert "Sign-out: Not attempted" in bind_card
+
+    cancel_card = _card_for(html, "cancel-upd@example.test")
+    assert (
+        "Previous verification attempt was cancelled because credentials were updated."
+        in cancel_card
+    )
+    assert "Sign-in: Not attempted" in cancel_card
+    assert "Sign-out: Not attempted" in cancel_card
+    assert ">Verify account</button>" in cancel_card
+
+    interrupted_card = _card_for(html, "interrupted@example.test")
     assert (
         "Verification ended with an unknown outcome. Do not assume the account is verified—retry "
-        "or sign in directly through MEGA." in html
+        "or sign in directly through MEGA." in interrupted_card
     )
-    assert "raw_unexpected_internal_code_canary" not in html
+    assert "Sign-in: Not attempted" in interrupted_card
+    assert "Sign-out: Not attempted" in interrupted_card
+    assert 'href="https://mega.nz/login"' in interrupted_card
+
+    unmapped_card = _card_for(html, "unmapped@example.test")
+    assert (
+        "Verification ended with an unknown outcome. Do not assume the account is verified—retry "
+        "or sign in directly through MEGA." in unmapped_card
+    )
+    assert "Sign-in: Unknown" in unmapped_card
+    assert "Sign-out: Not attempted" in unmapped_card
+    assert "raw_unexpected_internal_code_canary" not in unmapped_card
+
+
+@pytest.mark.django_db
+def test_dashboard_marks_completed_older_version_attempts_stale_after_credential_rotation(
+    client, owner_user, owner, keypair_b64
+):
+    public_b64, private_b64 = keypair_b64
+    _login_owner(client)
+
+    # 1. Confirmed v1 -> update credentials to v2 (real rotation flow where DB stale_credential_result stays False)
+    link_rotated_ok = _create_link(owner, public_b64, email="rotated-ok@example.test")
+    attempt_ok = request_mega_link_verification(owner, link_id=link_rotated_ok.pk)
+    process_queued_verifications(
+        private_key_b64=private_b64,
+        adapter=SimulatedMegaAdapter(default_scenario=SimulatedScenario.CONFIRMED),
+        link_id=link_rotated_ok.pk,
+    )
+    with override_settings(
+        CREDENTIAL_PUBLIC_KEY=public_b64,
+        CREDENTIAL_KEY_VERSION="kv-rot-2",
+    ):
+        update_mega_link_credentials(
+            owner,
+            link_id=link_rotated_ok.pk,
+            new_password="Rotated-After-Confirm-Secret-2026!",
+        )
+
+    attempt_ok.refresh_from_db()
+    assert attempt_ok.status == MegaVerificationAttempt.STATUS_COMPLETED
+    assert attempt_ok.stale_credential_result is False
+    assert attempt_ok.credential_version == 1
+
+    # 2. Failed v1 -> update credentials to v2 also shows stale notice
+    link_rotated_fail = _create_link(
+        owner, public_b64, email="rotated-fail@example.test"
+    )
+    attempt_fail = request_mega_link_verification(owner, link_id=link_rotated_fail.pk)
+    process_queued_verifications(
+        private_key_b64=private_b64,
+        adapter=SimulatedMegaAdapter(
+            default_scenario=SimulatedScenario.INVALID_CREDENTIALS
+        ),
+        link_id=link_rotated_fail.pk,
+    )
+    with override_settings(
+        CREDENTIAL_PUBLIC_KEY=public_b64,
+        CREDENTIAL_KEY_VERSION="kv-rot-2",
+    ):
+        update_mega_link_credentials(
+            owner,
+            link_id=link_rotated_fail.pk,
+            new_password="Rotated-After-Fail-Secret-2026!",
+        )
+    attempt_fail.refresh_from_db()
+    assert attempt_fail.status == MegaVerificationAttempt.STATUS_COMPLETED
+    assert attempt_fail.stale_credential_result is False
+
+    dash = client.get("/dashboard/")
+    assert dash.status_code == 200
+    html = dash.content.decode()
+
+    ok_card = _card_for(html, "rotated-ok@example.test")
+    assert "Pending verification" in ok_card
+    assert "Credential version 2" in ok_card
+    assert "Superseded" in ok_card
+    assert (
+        "This result was for an older credential version and did not verify the current credentials."
+        in ok_card
+    )
+    assert "Verification confirmed" not in ok_card
+    assert "alert-success" not in ok_card
+    assert (
+        "Both sign-in and immediate session closure were confirmed for credential version 1."
+        not in ok_card
+    )
+    assert ">Verify account</button>" in ok_card
+
+    fail_card = _card_for(html, "rotated-fail@example.test")
+    assert "Pending verification" in fail_card
+    assert "Credential version 2" in fail_card
+    assert (
+        "This result was for an older credential version and did not verify the current credentials."
+        in fail_card
+    )
+    assert (
+        "MEGA rejected these credentials. Update credentials for this account and try verifying again."
+        in fail_card
+    )
 
 
 @pytest.mark.django_db
@@ -616,13 +734,17 @@ def test_dashboard_stale_credential_results_preserve_open_session_warning(
 
     dash_ok = client.get("/dashboard/")
     html_ok = dash_ok.content.decode()
+    stale_ok_card = _card_for(html_ok, "stale-ok@example.test")
+    assert "Superseded" in stale_ok_card
+    assert "Verification confirmed" not in stale_ok_card
+    assert "alert-success" not in stale_ok_card
     assert (
         "Both sign-in and immediate session closure were confirmed for credential version 1."
-        not in html_ok
+        not in stale_ok_card
     )
     assert (
         "This result was for an older credential version and did not verify the current credentials."
-        in html_ok
+        in stale_ok_card
     )
 
 
