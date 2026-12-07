@@ -67,6 +67,27 @@ def validate_public_key_config(
     return public_key, key_version
 
 
+def validate_private_key_config(private_key_b64: str) -> PrivateKey:
+    raw_bytes = _decode_key_bytes(
+        private_key_b64,
+        PrivateKey.SIZE,
+        "Invalid CREDENTIAL_PRIVATE_KEY configuration.",
+    )
+    if raw_bytes == b"\x00" * PrivateKey.SIZE:
+        raise CredentialEncryptionConfigError(
+            "Invalid CREDENTIAL_PRIVATE_KEY configuration."
+        )
+    private_key = PrivateKey(raw_bytes)
+    try:
+        probe = SealedBox(private_key.public_key).encrypt(b"")
+        SealedBox(private_key).decrypt(probe)
+    except (CryptoError, NaclRuntimeError):
+        raise CredentialEncryptionConfigError(
+            "Invalid CREDENTIAL_PRIVATE_KEY configuration."
+        ) from None
+    return private_key
+
+
 def encrypt_credential_envelope(
     *,
     owner_id: int,
@@ -117,13 +138,10 @@ def decrypt_credential_envelope(
     expected_link_id: str,
     expected_credential_version: int,
     expected_key_version: str,
+    expected_account_identifier: str | None = None,
 ) -> DecryptedCredentialEnvelope:
-    raw_private_key = _decode_key_bytes(
-        private_key_b64,
-        PrivateKey.SIZE,
-        "Invalid credential private key configuration.",
-    )
-    plaintext = SealedBox(PrivateKey(raw_private_key)).decrypt(ciphertext)
+    private_key = validate_private_key_config(private_key_b64)
+    plaintext = SealedBox(private_key).decrypt(ciphertext)
     try:
         decoded = json.loads(plaintext.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError):
@@ -161,6 +179,10 @@ def decrypt_credential_envelope(
         or link_id != expected_link_id
         or credential_version != expected_credential_version
         or key_version != expected_key_version
+        or (
+            expected_account_identifier is not None
+            and account_identifier != expected_account_identifier
+        )
     ):
         raise CredentialEnvelopeBindingError("Credential envelope binding mismatch.")
 
