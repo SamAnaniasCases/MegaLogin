@@ -19,4 +19,9 @@ urlpatterns = [
         views.link_automation_view,
         name="mega_link_automation",
     ),
+    path(
+        "mega/links/<uuid:link_id>/verify/",
+        views.link_verify_view,
+        name="mega_link_verify",
+    ),
 ]

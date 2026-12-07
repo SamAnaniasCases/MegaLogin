@@ -23,9 +23,11 @@ from megalogin.mega.services import (
     DuplicateMegaLinkError,
     EligibilityConfirmationRequiredError,
     MegaLinkNotFoundError,
+    VerificationAlreadyInProgressError,
     create_mega_link,
     get_owner_mega_link,
     remove_mega_link,
+    request_mega_link_verification,
     set_mega_automation_enabled,
     update_mega_link_credentials,
 )
@@ -196,3 +198,30 @@ def link_automation_view(
         )
 
     return redirect("dashboard")
+
+
+@no_store
+@owner_required
+@require_POST
+def link_verify_view(
+    request: HttpRequest,
+    link_id: uuid.UUID,
+) -> HttpResponseBase:
+    owner = _require_owner()
+    try:
+        request_mega_link_verification(owner, link_id=link_id)
+    except MegaLinkNotFoundError as exc:
+        raise Http404("Linked MEGA account was not found.") from exc
+    except VerificationAlreadyInProgressError as exc:
+        return render(
+            request,
+            "accounts/dashboard.html",
+            build_dashboard_context(
+                request,
+                owner=owner,
+                verification_error=str(exc),
+            ),
+            status=409,
+        )
+
+    return redirect(f"{reverse('dashboard')}?mega=verification_queued")

@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import logging
+from dataclasses import dataclass
+from datetime import datetime
 from typing import Any, cast
 
 from django.contrib.auth import login, logout, update_session_auth_hash
@@ -24,7 +26,8 @@ from megalogin.accounts.throttling import (
     is_login_throttled,
     record_login_failure,
 )
-from megalogin.mega.services import list_owner_mega_links
+from megalogin.mega.models import MegaLink, MegaVerificationAttempt
+from megalogin.mega.services import list_owner_mega_links_with_latest_verification
 
 logger = logging.getLogger("megalogin.accounts.security")
 
@@ -33,7 +36,233 @@ MEGA_STATUS_MESSAGES: dict[str, str] = {
     "credentials_updated": "MEGA credentials updated. Verification is pending and automation remains disabled.",
     "removed": "MEGA link removed and stored credentials deleted.",
     "automation_disabled": "Automation remains disabled for this MEGA account.",
+    "verification_queued": "Verification requested. Run the verification worker to check these credentials; automation remains disabled.",
 }
+
+_OPEN_SESSION_WARNING_MESSAGE = (
+    "Sign-in succeeded, but immediate session closure was not confirmed. "
+    "A MEGA session may still be open—review your active sessions in MEGA directly. "
+    "Verification stays blocked until both sign-in and session closure are confirmed."
+)
+_STALE_CREDENTIAL_NOTICE = "This result was for an older credential version and did not verify the current credentials."
+_SIGNIN_OUTCOME_LABELS: dict[str, str] = {
+    MegaVerificationAttempt.SIGNIN_NOT_ATTEMPTED: "Not attempted",
+    MegaVerificationAttempt.SIGNIN_CONFIRMED: "Confirmed",
+    MegaVerificationAttempt.SIGNIN_REJECTED: "Rejected",
+    MegaVerificationAttempt.SIGNIN_AUTH_REQUIRED: "Authentication required",
+    MegaVerificationAttempt.SIGNIN_ERROR: "Service error",
+    MegaVerificationAttempt.SIGNIN_UNKNOWN: "Unknown",
+}
+_SIGNOUT_OUTCOME_LABELS: dict[str, str] = {
+    MegaVerificationAttempt.SIGNOUT_NOT_ATTEMPTED: "Not attempted",
+    MegaVerificationAttempt.SIGNOUT_CONFIRMED: "Confirmed",
+    MegaVerificationAttempt.SIGNOUT_FAILED: "Failed",
+    MegaVerificationAttempt.SIGNOUT_UNCONFIRMED: "Unconfirmed",
+}
+
+
+@dataclass(frozen=True)
+class MegaLinkDisplayEntry:
+    link: MegaLink
+    latest_attempt: MegaVerificationAttempt | None
+    has_active_attempt: bool
+    status_label: str
+    signin_label: str
+    signout_label: str
+    guidance_message: str
+    alert_level: str
+    show_manual_mega_link: bool
+    open_session_warning: bool
+    open_session_warning_message: str
+    stale_notice: str
+    verify_button_label: str
+    attempt_timestamp: datetime | None
+
+
+def build_mega_link_display_entry(
+    link: MegaLink,
+    latest_attempt: MegaVerificationAttempt | None,
+) -> MegaLinkDisplayEntry:
+    is_verified = link.verification_state == MegaLink.VERIFICATION_VERIFIED
+    if latest_attempt is None:
+        return MegaLinkDisplayEntry(
+            link=link,
+            latest_attempt=None,
+            has_active_attempt=False,
+            status_label="",
+            signin_label="",
+            signout_label="",
+            guidance_message="",
+            alert_level="info",
+            show_manual_mega_link=False,
+            open_session_warning=False,
+            open_session_warning_message="",
+            stale_notice="",
+            verify_button_label="Reverify account" if is_verified else "Verify account",
+            attempt_timestamp=None,
+        )
+
+    has_active_attempt = latest_attempt.status in (
+        MegaVerificationAttempt.STATUS_QUEUED,
+        MegaVerificationAttempt.STATUS_RUNNING,
+    )
+    signin_label = _SIGNIN_OUTCOME_LABELS.get(latest_attempt.signin_outcome, "Unknown")
+    signout_label = _SIGNOUT_OUTCOME_LABELS.get(
+        latest_attempt.signout_outcome, "Unconfirmed"
+    )
+    if has_active_attempt:
+        verify_button_label = "Verification in progress"
+    elif is_verified:
+        verify_button_label = "Reverify account"
+    else:
+        verify_button_label = "Verify account"
+
+    attempt_timestamp = (
+        latest_attempt.finished_at
+        or latest_attempt.claimed_at
+        or latest_attempt.requested_at
+    )
+    stale_notice = (
+        _STALE_CREDENTIAL_NOTICE if latest_attempt.stale_credential_result else ""
+    )
+    open_session_warning = latest_attempt.failure_code in (
+        "signout_failed",
+        "signout_unconfirmed",
+    ) or latest_attempt.signout_outcome in (
+        MegaVerificationAttempt.SIGNOUT_FAILED,
+        MegaVerificationAttempt.SIGNOUT_UNCONFIRMED,
+    )
+    open_session_warning_message = (
+        _OPEN_SESSION_WARNING_MESSAGE if open_session_warning else ""
+    )
+
+    version = latest_attempt.credential_version
+    status = latest_attempt.status
+    outcome = latest_attempt.overall_outcome
+    failure_code = latest_attempt.failure_code
+
+    if status == MegaVerificationAttempt.STATUS_QUEUED:
+        status_label = "Verification queued"
+        guidance_message = f"Waiting for the verification worker to check credential version {version}."
+        alert_level = "info"
+        show_manual_mega_link = False
+    elif status == MegaVerificationAttempt.STATUS_RUNNING:
+        status_label = "Verification in progress"
+        guidance_message = (
+            f"The verification worker is checking credential version {version}."
+        )
+        alert_level = "info"
+        show_manual_mega_link = False
+    elif (
+        status == MegaVerificationAttempt.STATUS_CANCELLED
+        or outcome == MegaVerificationAttempt.OUTCOME_CANCELLED
+        or failure_code == "credentials_superseded"
+    ):
+        status_label = "Cancelled"
+        guidance_message = "Previous verification attempt was cancelled because credentials were updated."
+        alert_level = "info"
+        show_manual_mega_link = False
+    elif outcome == MegaVerificationAttempt.OUTCOME_SUCCESSFUL:
+        if latest_attempt.stale_credential_result:
+            status_label = "Superseded"
+            guidance_message = ""
+            alert_level = "info"
+        else:
+            status_label = "Verification confirmed"
+            guidance_message = (
+                f"Both sign-in and immediate session closure were confirmed for credential version {version}. "
+                "Verification alone does not establish unattended feasibility or inactivity credit."
+            )
+            alert_level = "success"
+        show_manual_mega_link = False
+    elif failure_code == "account_mismatch":
+        status_label = "Account mismatch"
+        if latest_attempt.signout_outcome == MegaVerificationAttempt.SIGNOUT_CONFIRMED:
+            guidance_message = (
+                "Sign-in did not confirm the expected MEGA account identifier, so verification "
+                "was rejected and the opened session was closed."
+            )
+        else:
+            guidance_message = (
+                "Sign-in did not confirm the expected MEGA account identifier, so verification "
+                "was rejected."
+            )
+        alert_level = "warning" if open_session_warning else "danger"
+        show_manual_mega_link = open_session_warning
+    elif open_session_warning:
+        status_label = "Session closure not confirmed"
+        guidance_message = _OPEN_SESSION_WARNING_MESSAGE
+        alert_level = "warning"
+        show_manual_mega_link = True
+    elif failure_code == "invalid_credentials":
+        status_label = "Credentials rejected"
+        guidance_message = (
+            "MEGA rejected these credentials. Update credentials for this account "
+            "and try verifying again."
+        )
+        alert_level = "danger"
+        show_manual_mega_link = False
+    elif failure_code == "mfa_required":
+        status_label = "MFA or challenge required"
+        guidance_message = (
+            "MEGA requested an additional authentication challenge (such as two-factor authentication). "
+            "MegaLogin does not store MFA codes or authenticator seeds. "
+            "Sign in directly through MEGA instead."
+        )
+        alert_level = "warning"
+        show_manual_mega_link = True
+    elif failure_code == "provider_error":
+        status_label = "Temporary service error"
+        guidance_message = (
+            "MEGA returned a temporary service error before verification completed. "
+            "Try again later or sign in directly through MEGA."
+        )
+        alert_level = "warning"
+        show_manual_mega_link = True
+    elif failure_code == "network_error":
+        status_label = "Network error"
+        guidance_message = (
+            "A network error interrupted verification before it completed. "
+            "Try again later or sign in directly through MEGA."
+        )
+        alert_level = "warning"
+        show_manual_mega_link = True
+    elif failure_code in (
+        "credential_decryption_failed",
+        "credential_binding_mismatch",
+    ):
+        status_label = "Credential check failed"
+        guidance_message = (
+            "Stored credentials could not be verified safely. "
+            "Update credentials for this account and try verifying again."
+        )
+        alert_level = "danger"
+        show_manual_mega_link = False
+    else:
+        status_label = "Outcome unconfirmed"
+        guidance_message = (
+            "Verification ended with an unknown outcome. "
+            "Do not assume the account is verified—retry or sign in directly through MEGA."
+        )
+        alert_level = "warning"
+        show_manual_mega_link = True
+
+    return MegaLinkDisplayEntry(
+        link=link,
+        latest_attempt=latest_attempt,
+        has_active_attempt=has_active_attempt,
+        status_label=status_label,
+        signin_label=signin_label,
+        signout_label=signout_label,
+        guidance_message=guidance_message,
+        alert_level=alert_level,
+        show_manual_mega_link=show_manual_mega_link,
+        open_session_warning=open_session_warning,
+        open_session_warning_message=open_session_warning_message,
+        stale_notice=stale_notice,
+        verify_button_label=verify_button_label,
+        attempt_timestamp=attempt_timestamp,
+    )
 
 
 def build_dashboard_context(
@@ -41,17 +270,27 @@ def build_dashboard_context(
     *,
     owner: Owner | None = None,
     automation_error: str | None = None,
+    verification_error: str | None = None,
 ) -> dict[str, Any]:
     current_owner = owner if owner is not None else Owner.get_current()
-    mega_links = (
-        list_owner_mega_links(current_owner) if current_owner is not None else []
+    link_pairs = (
+        list_owner_mega_links_with_latest_verification(current_owner)
+        if current_owner is not None
+        else []
     )
+    mega_links = [link for link, _ in link_pairs]
+    mega_link_entries = [
+        build_mega_link_display_entry(link, latest_attempt)
+        for link, latest_attempt in link_pairs
+    ]
     mega_status_key = request.GET.get("mega", "")
     return {
         "password_changed": request.GET.get("password_changed") == "1",
         "mega_status_message": MEGA_STATUS_MESSAGES.get(mega_status_key),
         "automation_error": automation_error,
+        "verification_error": verification_error,
         "mega_links": mega_links,
+        "mega_link_entries": mega_link_entries,
     }
 
 

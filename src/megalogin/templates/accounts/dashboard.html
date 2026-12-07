@@ -26,6 +26,11 @@
         {{ automation_error }}
       </div>
     {% endif %}
+    {% if verification_error %}
+      <div class="alert alert-danger" role="alert">
+        {{ verification_error }}
+      </div>
+    {% endif %}
     <p>Live automation is disabled. For now, sign in to MEGA manually.</p>
     <div class="d-flex flex-wrap align-items-center gap-2 mt-4">
       <a class="btn btn-outline-secondary" href="{% url 'password_change' %}">Change password</a>
@@ -41,36 +46,87 @@
         <a class="btn btn-primary" href="{% url 'mega_link_create' %}">Link MEGA account</a>
       </div>
 
-      {% if mega_links %}
+      {% if mega_link_entries %}
         <div class="d-flex flex-column gap-3">
-          {% for link in mega_links %}
-            <article class="card">
-              <div class="card-body">
-                <h3 class="h5 card-title mb-2">{{ link.display_identifier }}</h3>
-                <dl class="row mb-3">
-                  <dt class="col-sm-4">Eligibility</dt>
-                  <dd class="col-sm-8">Eligible personal account (owner-confirmed)</dd>
-                  <dt class="col-sm-4">Verification</dt>
-                  <dd class="col-sm-8">{{ link.get_verification_state_display }}</dd>
-                  <dt class="col-sm-4">Automation</dt>
-                  <dd class="col-sm-8">
-                    {{ link.get_automation_state_display }}
-                    <div class="form-text mt-1">
-                      Automation is unavailable until account verification (F-03) and MEGA policy confirmation are complete. For now, sign in to MEGA manually.
-                    </div>
-                  </dd>
-                  <dt class="col-sm-4">Credentials</dt>
-                  <dd class="col-sm-8">
-                    Credential version {{ link.current_credential_version }}
-                    (updated {{ link.credentials_updated_at|date:"Y-m-d H:i T" }})
-                  </dd>
-                </dl>
-                <div class="d-flex flex-wrap gap-2">
-                  <a class="btn btn-outline-primary btn-sm" href="{% url 'mega_link_credentials' link.pk %}">Update credentials</a>
-                  <a class="btn btn-outline-danger btn-sm" href="{% url 'mega_link_remove' link.pk %}">Remove link</a>
+          {% for entry in mega_link_entries %}
+            {% with link=entry.link %}
+              <article class="card">
+                <div class="card-body">
+                  <h3 class="h5 card-title mb-2">{{ link.display_identifier }}</h3>
+                  <dl class="row mb-3">
+                    <dt class="col-sm-4">Eligibility</dt>
+                    <dd class="col-sm-8">Eligible personal account (owner-confirmed)</dd>
+                    <dt class="col-sm-4">Verification</dt>
+                    <dd class="col-sm-8">
+                      {{ link.get_verification_state_display }}
+                      {% if link.verification_state == "verified" and link.verified_at %}
+                        <div class="form-text mt-1">
+                          Confirmed {{ link.verified_at|date:"Y-m-d H:i T" }} (credential version {{ link.verified_credential_version }})
+                        </div>
+                      {% endif %}
+                    </dd>
+                    <dt class="col-sm-4">Automation</dt>
+                    <dd class="col-sm-8">
+                      {{ link.get_automation_state_display }}
+                      <div class="form-text mt-1">
+                        {% if link.verification_state == "verified" %}
+                          Automation remains unavailable until monthly scheduling (F-06) and MEGA policy confirmation (V-03) are complete. Verification alone does not establish unattended feasibility or inactivity credit. For now, sign in to MEGA manually.
+                        {% else %}
+                          Automation is unavailable until account verification (F-03) and MEGA policy confirmation are complete. For now, sign in to MEGA manually.
+                        {% endif %}
+                      </div>
+                    </dd>
+                    <dt class="col-sm-4">Credentials</dt>
+                    <dd class="col-sm-8">
+                      Credential version {{ link.current_credential_version }}
+                      (updated {{ link.credentials_updated_at|date:"Y-m-d H:i T" }})
+                    </dd>
+                    {% if entry.latest_attempt %}
+                      <dt class="col-sm-4">Latest verification</dt>
+                      <dd class="col-sm-8">
+                        <div>
+                          <strong>{{ entry.status_label }}</strong>
+                          {% if entry.attempt_timestamp %}
+                            <span class="text-body-secondary">({{ entry.attempt_timestamp|date:"Y-m-d H:i T" }})</span>
+                          {% endif %}
+                        </div>
+                        <div class="small text-body-secondary mt-1">
+                          Sign-in: {{ entry.signin_label }} · Sign-out: {{ entry.signout_label }}
+                        </div>
+                        {% if entry.stale_notice %}
+                          <div class="alert alert-secondary py-2 px-3 mt-2 mb-0" role="status">
+                            {{ entry.stale_notice }}
+                          </div>
+                        {% endif %}
+                        {% if entry.open_session_warning %}
+                          <div class="alert alert-warning py-2 px-3 mt-2 mb-0" role="alert">
+                            {{ entry.open_session_warning_message }}
+                          </div>
+                        {% endif %}
+                        {% if entry.guidance_message and entry.guidance_message != entry.open_session_warning_message %}
+                          <div class="alert alert-{{ entry.alert_level }} py-2 px-3 mt-2 mb-0" role="{% if entry.alert_level == 'danger' or entry.alert_level == 'warning' %}alert{% else %}status{% endif %}">
+                            {{ entry.guidance_message }}
+                          </div>
+                        {% endif %}
+                        {% if entry.show_manual_mega_link %}
+                          <div class="mt-2">
+                            <a href="https://mega.nz/login" rel="noopener noreferrer" target="_blank">Sign in directly through MEGA</a>
+                          </div>
+                        {% endif %}
+                      </dd>
+                    {% endif %}
+                  </dl>
+                  <div class="d-flex flex-wrap gap-2">
+                    <form method="post" action="{% url 'mega_link_verify' link.pk %}" class="m-0">
+                      {% csrf_token %}
+                      <button type="submit" class="btn btn-primary btn-sm"{% if entry.has_active_attempt %} disabled{% endif %}>{{ entry.verify_button_label }}</button>
+                    </form>
+                    <a class="btn btn-outline-primary btn-sm" href="{% url 'mega_link_credentials' link.pk %}">Update credentials</a>
+                    <a class="btn btn-outline-danger btn-sm" href="{% url 'mega_link_remove' link.pk %}">Remove link</a>
+                  </div>
                 </div>
-              </div>
-            </article>
+              </article>
+            {% endwith %}
           {% endfor %}
         </div>
       {% else %}
