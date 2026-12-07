@@ -74,6 +74,10 @@ uv run --locked python manage.py run_mega_verification --settings=megalogin.conf
 uv run --locked python manage.py run_mega_verification --settings=megalogin.config.worker --scenario=confirmed
 ```
 
+### Configure simulated monthly schedules locally
+
+Once a linked MEGA account is verified on `/dashboard/`, click **Configure schedule** (or **Edit schedule**) to pick a preferred day of the month (`1–31`) and an IANA time zone (`zoneinfo`, backed by `tzdata`), preview the exact effective next run (local time at `09:00`, UTC equivalent, and any short-month clamping or DST adjustments), and optionally enable the simulated schedule. Live MEGA access and live scheduling remain disabled (`MEGA_MODE=simulated`, `MEGA_LIVE_ENABLED=false`, `MEGA_SCHEDULING_ENABLED=false`, enforced by `megalogin.mega.E004`) while MEGA policy confirmation (V-03) is open.
+
 ## Verify a pull request
 
 The workflow runs four jobs on pull requests targeting `main`. Use a clean standalone clone for local reproduction so the secret scanner can read the Git objects inside its read-only checkout mount. On a Linux machine with Docker, Bash, OpenSSL and uv 0.13.13, run the following from the clone root. Free loopback port 55432 for QA. The scripts create fresh PostgreSQL 17 containers, generate temporary values, and remove the containers on exit.

@@ -18,6 +18,7 @@ from megalogin.mega.forms import (
     MegaLinkCreateForm,
     MegaLinkRemoveForm,
 )
+from megalogin.mega.provider import LiveMegaDisabledError
 from megalogin.mega.services import (
     AutomationUnavailableError,
     DuplicateMegaLinkError,
@@ -185,7 +186,7 @@ def link_automation_view(
         set_mega_automation_enabled(owner, link_id=link.pk, enabled=True)
     except MegaLinkNotFoundError as exc:
         raise Http404("Linked MEGA account was not found.") from exc
-    except AutomationUnavailableError as exc:
+    except (AutomationUnavailableError, LiveMegaDisabledError) as exc:
         return render(
             request,
             "accounts/dashboard.html",
@@ -197,7 +198,7 @@ def link_automation_view(
             status=409,
         )
 
-    return redirect("dashboard")
+    return redirect(f"{reverse('dashboard')}?mega=schedule_enabled")
 
 
 @no_store

@@ -12,6 +12,7 @@ from django.db import transaction
 from django.utils import timezone
 from nacl.exceptions import CryptoError
 
+from megalogin.activity.services import suspend_schedule_for_locked_link
 from megalogin.mega.crypto import (
     CredentialEnvelopeBindingError,
     DecryptedCredentialEnvelope,
@@ -453,29 +454,39 @@ def _persist_verification_result(
                         link.verification_state = MegaLink.VERIFICATION_VERIFIED
                         link.verified_at = now
                         link.verified_credential_version = attempt.credential_version
-                        link.automation_state = MegaLink.AUTOMATION_DISABLED
-                    elif (
-                        result.signin_outcome
-                        == MegaVerificationAttempt.SIGNIN_AUTH_REQUIRED
-                    ):
-                        link.verification_state = MegaLink.VERIFICATION_AUTH_REQUIRED
-                        link.verified_at = None
-                        link.verified_credential_version = None
-                        link.automation_state = MegaLink.AUTOMATION_DISABLED
+                        link.save(
+                            update_fields=[
+                                "verification_state",
+                                "verified_at",
+                                "verified_credential_version",
+                                "updated_at",
+                            ]
+                        )
                     else:
-                        link.verification_state = MegaLink.VERIFICATION_PENDING
+                        if (
+                            result.signin_outcome
+                            == MegaVerificationAttempt.SIGNIN_AUTH_REQUIRED
+                        ):
+                            link.verification_state = (
+                                MegaLink.VERIFICATION_AUTH_REQUIRED
+                            )
+                        else:
+                            link.verification_state = MegaLink.VERIFICATION_PENDING
                         link.verified_at = None
                         link.verified_credential_version = None
                         link.automation_state = MegaLink.AUTOMATION_DISABLED
-                    link.save(
-                        update_fields=[
-                            "verification_state",
-                            "verified_at",
-                            "verified_credential_version",
-                            "automation_state",
-                            "updated_at",
-                        ]
-                    )
+                        link.save(
+                            update_fields=[
+                                "verification_state",
+                                "verified_at",
+                                "verified_credential_version",
+                                "automation_state",
+                                "updated_at",
+                            ]
+                        )
+                        suspend_schedule_for_locked_link(
+                            link, reason="verification_failed"
+                        )
 
     if link_removed:
         log_fn = (

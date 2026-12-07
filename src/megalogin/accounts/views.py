@@ -3,7 +3,9 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass
 from datetime import datetime
+from datetime import timezone as dt_timezone
 from typing import Any, cast
+from zoneinfo import ZoneInfo
 
 from django.contrib.auth import login, logout, update_session_auth_hash
 from django.contrib.auth.base_user import AbstractBaseUser
@@ -26,8 +28,9 @@ from megalogin.accounts.throttling import (
     is_login_throttled,
     record_login_failure,
 )
+from megalogin.activity.models import Schedule
 from megalogin.mega.models import MegaLink, MegaVerificationAttempt
-from megalogin.mega.services import list_owner_mega_links_with_latest_verification
+from megalogin.mega.services import list_owner_mega_links_for_dashboard
 
 logger = logging.getLogger("megalogin.accounts.security")
 
@@ -37,6 +40,12 @@ MEGA_STATUS_MESSAGES: dict[str, str] = {
     "removed": "MEGA link removed and stored credentials deleted.",
     "automation_disabled": "Automation remains disabled for this MEGA account.",
     "verification_queued": "Verification requested. Run the verification worker to check these credentials; automation remains disabled.",
+    "schedule_saved": "Monthly schedule preferences saved. Simulated scheduling remains paused until enabled.",
+    "schedule_enabled": (
+        "Simulated monthly schedule enabled (MEGA_MODE=simulated, zero live MEGA calls). "
+        "Live MEGA execution remains off pending policy confirmation (V-03)."
+    ),
+    "schedule_disabled": "Monthly schedule paused. Preferred day and time zone were kept, and the next planned run was cleared.",
 }
 
 _OPEN_SESSION_WARNING_MESSAGE = (
@@ -77,12 +86,119 @@ class MegaLinkDisplayEntry:
     stale_notice: str
     verify_button_label: str
     attempt_timestamp: datetime | None
+    schedule: Schedule | None
+    has_schedule: bool
+    schedule_enabled: bool
+    can_enable_schedule: bool
+    schedule_summary_label: str
+    schedule_detail_text: str
+    last_successful_run_text: str
+
+
+def _format_utc_offset(local_dt: datetime) -> str:
+    offset = local_dt.strftime("%z")
+    if len(offset) == 5:
+        return f"UTC{offset[:3]}:{offset[3:]}"
+    return "UTC"
+
+
+def format_schedule_instant(dt: datetime, time_zone: str) -> tuple[str, str]:
+    """Return (local_formatted, utc_formatted) strings in the selected IANA zone and UTC."""
+    local_dt = dt.astimezone(ZoneInfo(time_zone))
+    utc_dt = dt.astimezone(dt_timezone.utc)
+    local_text = (
+        f"{local_dt.strftime('%Y-%m-%d %H:%M')} ({_format_utc_offset(local_dt)})"
+    )
+    utc_text = utc_dt.strftime("%Y-%m-%d %H:%M UTC")
+    return local_text, utc_text
+
+
+def _build_schedule_display(
+    link: MegaLink,
+    schedule: Schedule | None,
+) -> tuple[bool, bool, bool, str, str, str]:
+    is_currently_verified = (
+        link.eligibility_confirmed_at is not None
+        and link.verification_state == MegaLink.VERIFICATION_VERIFIED
+        and link.verified_credential_version == link.current_credential_version
+    )
+    has_schedule = schedule is not None
+    schedule_enabled = schedule is not None and schedule.is_enabled
+    can_enable_schedule = (
+        is_currently_verified
+        and schedule is not None
+        and not schedule.is_enabled
+        and link.automation_state != MegaLink.AUTOMATION_IN_PROGRESS
+    )
+    if schedule is None:
+        summary_label = "Not configured"
+        if is_currently_verified:
+            detail_text = "No monthly day or IANA time zone saved yet."
+        else:
+            detail_text = (
+                "No monthly day or IANA time zone saved yet. "
+                "Simulated scheduling stays off until verification is confirmed."
+            )
+        return (
+            has_schedule,
+            schedule_enabled,
+            can_enable_schedule,
+            summary_label,
+            detail_text,
+            "None yet",
+        )
+
+    if schedule.is_enabled and schedule.next_due_at is not None:
+        local_due, utc_due = format_schedule_instant(
+            schedule.next_due_at,
+            schedule.time_zone,
+        )
+        summary_label = "Scheduled (simulated)"
+        detail_text = (
+            f"Preferred day {schedule.preferred_day} · {schedule.time_zone} · "
+            f"Next planned run: {local_due} · {utc_due} · "
+            f"Period {schedule.effective_local_period}"
+        )
+    else:
+        summary_label = "Paused — next run unavailable"
+        detail_text = (
+            f"Preferred day {schedule.preferred_day} · {schedule.time_zone} · "
+            "Next planned run: unavailable while paused"
+        )
+
+    if schedule.last_successful_scheduled_run_at is None:
+        last_run_text = "None yet"
+    else:
+        local_last, utc_last = format_schedule_instant(
+            schedule.last_successful_scheduled_run_at,
+            schedule.time_zone,
+        )
+        last_run_text = f"{local_last} · {utc_last}"
+
+    return (
+        has_schedule,
+        schedule_enabled,
+        can_enable_schedule,
+        summary_label,
+        detail_text,
+        last_run_text,
+    )
 
 
 def build_mega_link_display_entry(
     link: MegaLink,
     latest_attempt: MegaVerificationAttempt | None,
+    schedule: Schedule | None = None,
 ) -> MegaLinkDisplayEntry:
+    (
+        has_schedule,
+        schedule_enabled,
+        can_enable_schedule,
+        schedule_summary_label,
+        schedule_detail_text,
+        last_successful_run_text,
+    ) = _build_schedule_display(link, schedule)
+
     is_verified = link.verification_state == MegaLink.VERIFICATION_VERIFIED
     if latest_attempt is None:
         return MegaLinkDisplayEntry(
@@ -100,6 +216,13 @@ def build_mega_link_display_entry(
             stale_notice="",
             verify_button_label="Reverify account" if is_verified else "Verify account",
             attempt_timestamp=None,
+            schedule=schedule,
+            has_schedule=has_schedule,
+            schedule_enabled=schedule_enabled,
+            can_enable_schedule=can_enable_schedule,
+            schedule_summary_label=schedule_summary_label,
+            schedule_detail_text=schedule_detail_text,
+            last_successful_run_text=last_successful_run_text,
         )
 
     has_active_attempt = latest_attempt.status in (
@@ -264,6 +387,13 @@ def build_mega_link_display_entry(
         stale_notice=stale_notice,
         verify_button_label=verify_button_label,
         attempt_timestamp=attempt_timestamp,
+        schedule=schedule,
+        has_schedule=has_schedule,
+        schedule_enabled=schedule_enabled,
+        can_enable_schedule=can_enable_schedule,
+        schedule_summary_label=schedule_summary_label,
+        schedule_detail_text=schedule_detail_text,
+        last_successful_run_text=last_successful_run_text,
     )
 
 
@@ -275,15 +405,15 @@ def build_dashboard_context(
     verification_error: str | None = None,
 ) -> dict[str, Any]:
     current_owner = owner if owner is not None else Owner.get_current()
-    link_pairs = (
-        list_owner_mega_links_with_latest_verification(current_owner)
+    link_rows = (
+        list_owner_mega_links_for_dashboard(current_owner)
         if current_owner is not None
         else []
     )
-    mega_links = [link for link, _ in link_pairs]
+    mega_links = [link for link, _, _ in link_rows]
     mega_link_entries = [
-        build_mega_link_display_entry(link, latest_attempt)
-        for link, latest_attempt in link_pairs
+        build_mega_link_display_entry(link, latest_attempt, schedule)
+        for link, latest_attempt, schedule in link_rows
     ]
     mega_status_key = request.GET.get("mega", "")
     return {

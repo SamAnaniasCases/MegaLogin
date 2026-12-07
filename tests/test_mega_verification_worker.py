@@ -386,9 +386,9 @@ def test_set_mega_automation_enabled_message_for_verified_link():
         set_mega_automation_enabled(owner, link_id=link.pk, enabled=True)
 
     assert str(exc_info.value) == (
-        "Automation is unavailable until monthly scheduling (F-06) and MEGA policy "
-        "confirmation (V-03) are complete. Verification alone does not establish "
-        "unattended feasibility or inactivity credit."
+        "Configure a monthly schedule (F-06) before enabling simulated scheduling. "
+        "Verification alone does not establish unattended feasibility or inactivity "
+        "credit; live MEGA execution remains disabled pending policy confirmation (V-03)."
     )
 
 

@@ -24,6 +24,8 @@ docker run --rm --network "container:$database" \
   --env DJANGO_SECRET_KEY --env POSTGRES_PASSWORD \
   --env CREDENTIAL_PUBLIC_KEY --env CREDENTIAL_KEY_VERSION \
   "$image" python manage.py check
+docker run --rm "$image" \
+  python -c "import zoneinfo; assert zoneinfo.ZoneInfo('America/New_York'); assert len(zoneinfo.available_timezones()) > 400"
 worker_private_key="$(openssl rand -base64 32)"
 env CREDENTIAL_PRIVATE_KEY="$worker_private_key" \
   docker run --rm --network "container:$database" \

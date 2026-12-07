@@ -3,10 +3,10 @@
 > **For agentic workers:** REQUIRED SUB-SKILL: Use `superpowers:subagent-driven-development` (recommended) or `superpowers:executing-plans` to implement this plan task-by-task after owner approval. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 - **Roadmap phase** [5. Personal app with simulated MEGA](../ROADMAP.md#phase-timeline)
-- **Status** In progress
+- **Status** Done
 - **Created** 2026-12-07
 - **Last updated** 2026-12-07
-- **Completed** _Pending verification_
+- **Completed** 2026-12-07
 
 **Goal** Let the single website owner trigger and review simulated MEGA account verification (and reverification) per linked account on `/dashboard/`—strictly preserving web/worker encryption key separation, confirming both sign-in and immediate session closure before marking a link `Verified`, enforcing PostgreSQL 17 concurrency and staleness invariants, and keeping live MEGA and automation disabled.
 
@@ -249,7 +249,7 @@
 | Anonymous (`302 /login/`), authenticated non-owner (`403`), CSRF (`403`), wrong method (`405`), unknown `link_id` (`404`), and secret-canary non-leakage across HTML, URLs, DB rows, logs, error messages, browser storage, worker output, and CI artifacts all hold. | `tests/test_mega_verification_views.py`, `tests/test_mega_verification_worker.py`, `tests/browser/test_mega_verification_journey.py`, `scripts/ci/secrets.sh`. |
 | All existing F-01, F-02, scaffold, and Chromium tests pass unchanged, plus `ruff`, `mypy`, Django deploy checks, PostgreSQL 17 migrations, `pip-audit`, Gitleaks, and Alpine `Dockerfile` build/migration/Trivy checks. | Full local & hosted PR CI run (`scripts/ci/{qa,secrets,image}.sh` + `pip-audit`). |
 
-- [x] All F-03 acceptance criteria above are verified locally against disposable PostgreSQL 17 (271 passed, all QA/security/Alpine checks green); hosted PR CI confirmation pending PR open & merge.
+- [x] All F-03 acceptance criteria above are verified locally against disposable PostgreSQL 17 and on hosted GitHub Actions `PR baseline` (271 passed, all QA/security/Alpine checks green; merged to `main` via PR #5 at `d491575`).
 - [x] All 137 existing F-01, F-02, scaffold, and Chromium tests continue to pass unchanged.
 - [x] Live MEGA access remains disabled and Phase 4 gates (V-01 through V-03) remain explicitly open.
 
@@ -259,3 +259,4 @@
 | --- | --- | --- | --- |
 | 2026-12-07 | Plan drafted | Created F-03 implementation plan and linked from Phase 5 in [ROADMAP.md](../ROADMAP.md). Verified `main` is clean and pushed at `7a692f6` (`0 0` vs `origin/main`). | Owner review of plan and open decisions before implementing F-03 on a feature branch. |
 | 2026-12-07 | Tasks 1–4 implemented & verified locally | Implemented role-aware checks & simulated provider (`89b1a0b`), `MegaVerificationAttempt` model/concurrency/worker/CLI (`c819fe1`), owner verification route & dashboard stage-outcome UI (`ef2bcf2`, `428c3b0`), and Chromium journey + CI/Alpine worker checks (`ea2045c`). All 271 tests (including 4 Chromium suites), `ruff`, `mypy`, `check --deploy`, worker + negative `E003` checks, `pip-audit`, Gitleaks, and Alpine `Dockerfile` build/PG17 web+worker+E003/Trivy passed locally; whole-branch final review found zero code bugs. | Push `feat/mega-account-verification`, open PR, confirm hosted GitHub Actions `PR baseline` is green, merge to `main`, and mark plan **Done**. |
+| 2026-12-07 | Merged to `main` (PR #5) | PR #5 merged to `main` at `d491575` with 271 passing tests and green hosted GitHub Actions `PR baseline`. Plan marked **Done**. | Proceed to Phase 5 monthly schedule ([F-06 plan](2026-12-07-monthly-schedule.md)). Cloud and MEGA gates (Phase 4) remain open. |
