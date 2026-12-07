@@ -17,6 +17,7 @@ from megalogin.activity.models import Schedule
 from megalogin.mega.models import MegaLink
 from megalogin.mega.provider import SimulatedMegaAdapter, SimulatedScenario
 from megalogin.mega.services import (
+    MegaLinkNotFoundError,
     create_mega_link,
     request_mega_link_verification,
     update_mega_link_credentials,
@@ -981,3 +982,385 @@ def test_secret_canary_never_leaks_across_schedule_web_db_or_logs(
         for email in emails:
             assert email not in msg
             assert email.casefold() not in msg
+
+
+@pytest.mark.django_db
+def test_editing_enabled_schedule_uncheck_pauses_and_in_progress_edit_works(
+    client, owner_user, owner, keypair_b64, caplog
+):
+    public_b64, private_b64 = keypair_b64
+    link_sched = _create_link(owner, public_b64, email="edit-sched@example.test")
+    link_prog = _create_link(owner, public_b64, email="edit-prog@example.test")
+    _verify_link(owner, link_sched, private_b64=private_b64)
+    _verify_link(owner, link_prog, private_b64=private_b64)
+    _login_owner(client)
+
+    fixed_now = datetime(2026, 4, 5, 10, 0, tzinfo=dt_timezone.utc)
+    with patch("megalogin.activity.services._resolve_now_utc", return_value=fixed_now):
+        assert (
+            client.post(
+                f"/mega/links/{link_sched.pk}/schedule/",
+                {
+                    "preferred_day": "10",
+                    "time_zone": "UTC",
+                    "enable_now": "on",
+                    "expected_revision": "0",
+                    "intent": "confirm",
+                },
+            ).status_code
+            == 302
+        )
+        assert (
+            client.post(
+                f"/mega/links/{link_prog.pk}/schedule/",
+                {
+                    "preferred_day": "12",
+                    "time_zone": "UTC",
+                    "enable_now": "on",
+                    "expected_revision": "0",
+                    "intent": "confirm",
+                },
+            ).status_code
+            == 302
+        )
+
+        MegaLink.objects.filter(pk=link_prog.pk).update(
+            automation_state=MegaLink.AUTOMATION_IN_PROGRESS
+        )
+
+        # 1. Previewing an enabled scheduled link with enable_now unchecked shows role="status" pause notice
+        pause_preview = client.post(
+            f"/mega/links/{link_sched.pk}/schedule/",
+            {
+                "preferred_day": "18",
+                "time_zone": "Asia/Tokyo",
+                "expected_revision": "1",
+                "intent": "preview",
+            },
+        )
+        assert pause_preview.status_code == 200
+        pause_preview_html = pause_preview.content.decode()
+        assert 'role="status"' in pause_preview_html
+        assert "pause" in pause_preview_html.lower()
+        assert "clearing the next planned run" in pause_preview_html.lower()
+        sched_a = Schedule.objects.get(link=link_sched)
+        assert sched_a.is_enabled is True
+        assert sched_a.schedule_revision == 1
+
+        caplog.clear()
+        with caplog.at_level(logging.INFO, logger="megalogin.activity.security"):
+            # 2. Confirming with enable_now unchecked on scheduled link pauses and redirects ?mega=schedule_disabled
+            pause_confirm = client.post(
+                f"/mega/links/{link_sched.pk}/schedule/",
+                {
+                    "preferred_day": "18",
+                    "time_zone": "Asia/Tokyo",
+                    "expected_revision": "1",
+                    "intent": "confirm",
+                },
+            )
+            assert pause_confirm.status_code == 302
+            assert pause_confirm["Location"] == "/dashboard/?mega=schedule_disabled"
+
+            sched_a.refresh_from_db()
+            link_sched.refresh_from_db()
+            assert sched_a.preferred_day == 18
+            assert sched_a.time_zone == "Asia/Tokyo"
+            assert sched_a.is_enabled is False
+            assert sched_a.next_due_at is None
+            assert sched_a.effective_local_period == ""
+            assert sched_a.schedule_revision == 2
+            assert link_sched.automation_state == MegaLink.AUTOMATION_DISABLED
+
+            # 3. Previewing & confirming edit with enable_now checked on already-enabled in_progress link succeeds
+            prog_preview = client.post(
+                f"/mega/links/{link_prog.pk}/schedule/",
+                {
+                    "preferred_day": "22",
+                    "time_zone": "Europe/Berlin",
+                    "enable_now": "on",
+                    "expected_revision": "1",
+                    "intent": "preview",
+                },
+            )
+            assert prog_preview.status_code == 200
+            prog_preview_html = prog_preview.content.decode()
+            assert 'role="alert"' not in prog_preview_html
+            assert "2026-05-22 09:00" in prog_preview_html
+
+            prog_confirm = client.post(
+                f"/mega/links/{link_prog.pk}/schedule/",
+                {
+                    "preferred_day": "22",
+                    "time_zone": "Europe/Berlin",
+                    "enable_now": "on",
+                    "expected_revision": "1",
+                    "intent": "confirm",
+                },
+            )
+            assert prog_confirm.status_code == 302
+            assert prog_confirm["Location"] == "/dashboard/?mega=schedule_enabled"
+
+            sched_b = Schedule.objects.get(link=link_prog)
+            link_prog.refresh_from_db()
+            assert sched_b.preferred_day == 22
+            assert sched_b.time_zone == "Europe/Berlin"
+            assert sched_b.is_enabled is True
+            assert sched_b.effective_local_period == "2026-05"
+            assert sched_b.next_due_at == datetime(
+                2026, 5, 22, 7, 0, tzinfo=dt_timezone.utc
+            )
+            assert sched_b.schedule_revision == 2
+            assert link_prog.automation_state == MegaLink.AUTOMATION_IN_PROGRESS
+
+            # 4. Confirming with enable_now unchecked on already-enabled in_progress link pauses & resets state
+            prog_pause_confirm = client.post(
+                f"/mega/links/{link_prog.pk}/schedule/",
+                {
+                    "preferred_day": "24",
+                    "time_zone": "UTC",
+                    "expected_revision": "2",
+                    "intent": "confirm",
+                },
+            )
+            assert prog_pause_confirm.status_code == 302
+            assert (
+                prog_pause_confirm["Location"] == "/dashboard/?mega=schedule_disabled"
+            )
+
+            sched_b.refresh_from_db()
+            link_prog.refresh_from_db()
+            assert sched_b.preferred_day == 24
+            assert sched_b.time_zone == "UTC"
+            assert sched_b.is_enabled is False
+            assert sched_b.next_due_at is None
+            assert sched_b.effective_local_period == ""
+            assert sched_b.schedule_revision == 3
+            assert link_prog.automation_state == MegaLink.AUTOMATION_DISABLED
+
+        # 5. Re-enabling a paused schedule while AUTOMATION_IN_PROGRESS stays blocked (409)
+        MegaLink.objects.filter(pk=link_prog.pk).update(
+            automation_state=MegaLink.AUTOMATION_IN_PROGRESS
+        )
+        blocked_reenable = client.post(
+            f"/mega/links/{link_prog.pk}/schedule/",
+            {
+                "preferred_day": "24",
+                "time_zone": "UTC",
+                "enable_now": "on",
+                "expected_revision": "3",
+                "intent": "confirm",
+            },
+        )
+        assert blocked_reenable.status_code == 409
+        assert 'role="alert"' in blocked_reenable.content.decode()
+        sched_b.refresh_from_db()
+        assert sched_b.is_enabled is False
+
+    events = [
+        r.getMessage()
+        for r in caplog.records
+        if r.name == "megalogin.activity.security"
+    ]
+    assert not any("event=schedule_enabled" in msg for msg in events)
+    assert (
+        sum(
+            1
+            for msg in events
+            if "event=schedule_saved" in msg and "reason=saved_disabled" in msg
+        )
+        == 2
+    )
+    assert (
+        sum(
+            1
+            for msg in events
+            if "event=schedule_disabled" in msg and "reason=owner_disabled" in msg
+        )
+        == 2
+    )
+
+
+@pytest.mark.django_db
+def test_repeated_dst_preview_and_last_successful_run_rendering(
+    client, owner_user, owner, keypair_b64
+):
+    public_b64, private_b64 = keypair_b64
+    link = _create_link(owner, public_b64, email="dst-lastrun@example.test")
+    _verify_link(owner, link, private_b64=private_b64)
+    _login_owner(client)
+
+    repeated_slot = calculate_next_scheduled_run(
+        preferred_day=1,
+        time_zone="America/New_York",
+        now_utc=datetime(2026, 11, 1, 4, 0, tzinfo=dt_timezone.utc),
+        local_time=datetime(2026, 11, 1, 1, 30).time(),
+    )
+    assert repeated_slot.dst_adjustment == "repeated_first_occurrence"
+    with patch(
+        "megalogin.activity.services.calculate_next_scheduled_run",
+        return_value=repeated_slot,
+    ):
+        resp = client.post(
+            f"/mega/links/{link.pk}/schedule/",
+            {
+                "preferred_day": "1",
+                "time_zone": "America/New_York",
+                "expected_revision": "0",
+                "intent": "preview",
+            },
+        )
+    assert resp.status_code == 200
+    html = resp.content.decode()
+    assert "2026-11-01 01:30" in html
+    assert "2026-11-01 05:30 UTC" in html
+    assert "repeats" in html.lower()
+    assert "first occurrence" in html.lower()
+
+    # Non-None last_successful_scheduled_run_at renders formatted local + UTC on /dashboard/ and /schedule/
+    Schedule.objects.create(
+        link=link,
+        preferred_day=15,
+        time_zone="America/New_York",
+        is_enabled=False,
+        last_successful_scheduled_run_at=datetime(
+            2026, 3, 15, 13, 0, tzinfo=dt_timezone.utc
+        ),
+    )
+    expected_last_run = "2026-03-15 09:00 (UTC-04:00) · 2026-03-15 13:00 UTC"
+
+    dash = client.get("/dashboard/")
+    assert dash.status_code == 200
+    card = _card_for(dash.content.decode(), "dst-lastrun@example.test")
+    assert expected_last_run in card
+    assert "None yet" not in card
+
+    sched_page = client.get(f"/mega/links/{link.pk}/schedule/")
+    assert sched_page.status_code == 200
+    sched_html = sched_page.content.decode()
+    assert expected_last_run in sched_html
+    assert "None yet" not in sched_html
+
+
+@pytest.mark.django_db
+def test_schedule_enable_revision_conflict_mode_block_and_concurrent_delete_404(
+    client, owner_user, owner, keypair_b64
+):
+    public_b64, private_b64 = keypair_b64
+    link = _create_link(owner, public_b64, email="enable-edge@example.test")
+    _verify_link(owner, link, private_b64=private_b64)
+    _login_owner(client)
+
+    # Save paused at rev=1, then update paused to rev=2
+    assert (
+        client.post(
+            f"/mega/links/{link.pk}/schedule/",
+            {
+                "preferred_day": "10",
+                "time_zone": "UTC",
+                "expected_revision": "0",
+                "intent": "confirm",
+            },
+        ).status_code
+        == 302
+    )
+    assert (
+        client.post(
+            f"/mega/links/{link.pk}/schedule/",
+            {
+                "preferred_day": "15",
+                "time_zone": "America/New_York",
+                "expected_revision": "1",
+                "intent": "confirm",
+            },
+        ).status_code
+        == 302
+    )
+    sched = Schedule.objects.get(link=link)
+    assert sched.schedule_revision == 2
+
+    # 1. Stale revision on POST /schedule/enable/ returns 409 and rebinds revision=2
+    conflict_resp = client.post(
+        f"/mega/links/{link.pk}/schedule/enable/",
+        {"expected_revision": "1"},
+    )
+    assert conflict_resp.status_code == 409
+    assert "no-store" in conflict_resp["Cache-Control"]
+    conflict_html = conflict_resp.content.decode()
+    assert 'role="alert"' in conflict_html
+    assert "changed elsewhere" in conflict_html.lower()
+    assert 'name="expected_revision" value="2"' in conflict_html
+    sched.refresh_from_db()
+    assert sched.is_enabled is False
+
+    # Rebound revision succeeds
+    ok_enable = client.post(
+        f"/mega/links/{link.pk}/schedule/enable/",
+        {"expected_revision": "2"},
+    )
+    assert ok_enable.status_code == 302
+    assert ok_enable["Location"] == "/dashboard/?mega=schedule_enabled"
+
+    # Disable (rev=4), then test MEGA_SCHEDULING_ENABLED=True fails closed on /schedule/enable/
+    assert client.post(f"/mega/links/{link.pk}/schedule/disable/").status_code == 302
+    sched.refresh_from_db()
+    assert sched.schedule_revision == 4
+
+    with override_settings(MEGA_SCHEDULING_ENABLED=True):
+        mode_get = client.get(f"/mega/links/{link.pk}/schedule/enable/")
+        assert mode_get.status_code == 200
+        assert 'role="alert"' in mode_get.content.decode()
+        assert "Confirm and enable schedule" not in mode_get.content.decode()
+
+        mode_post = client.post(
+            f"/mega/links/{link.pk}/schedule/enable/",
+            {"expected_revision": "4"},
+        )
+        assert mode_post.status_code == 409
+        assert "no-store" in mode_post["Cache-Control"]
+        assert 'role="alert"' in mode_post.content.decode()
+    sched.refresh_from_db()
+    assert sched.is_enabled is False
+
+    # 2. Concurrent link deletion during post-initial schedule/preview calls returns 404
+    with patch(
+        "megalogin.activity.views.get_owner_link_schedule",
+        side_effect=[sched, MegaLinkNotFoundError("gone")],
+    ):
+        resp_edit_404 = client.post(
+            f"/mega/links/{link.pk}/schedule/",
+            {
+                "preferred_day": "15",
+                "time_zone": "America/New_York",
+                "expected_revision": "0",
+                "intent": "confirm",
+            },
+        )
+    assert resp_edit_404.status_code == 404
+
+    with patch(
+        "megalogin.activity.views.preview_mega_link_schedule",
+        side_effect=MegaLinkNotFoundError("gone"),
+    ):
+        resp_preview_404 = client.post(
+            f"/mega/links/{link.pk}/schedule/",
+            {
+                "preferred_day": "15",
+                "time_zone": "America/New_York",
+                "expected_revision": "4",
+                "intent": "preview",
+            },
+        )
+        resp_enable_get_404 = client.get(f"/mega/links/{link.pk}/schedule/enable/")
+    assert resp_preview_404.status_code == 404
+    assert resp_enable_get_404.status_code == 404
+
+    with patch(
+        "megalogin.activity.views.get_owner_link_schedule",
+        side_effect=[sched, MegaLinkNotFoundError("gone")],
+    ):
+        resp_enable_post_404 = client.post(
+            f"/mega/links/{link.pk}/schedule/enable/",
+            {"expected_revision": "0"},
+        )
+    assert resp_enable_post_404.status_code == 404

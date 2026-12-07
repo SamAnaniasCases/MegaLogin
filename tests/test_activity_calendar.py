@@ -4,12 +4,14 @@ from zoneinfo import ZoneInfo
 import pytest
 from django.apps import apps
 from django.conf import settings
+from django.utils import timezone as dj_timezone
 
 from megalogin.activity.apps import ActivityConfig
 from megalogin.activity.calendar import (
     DEFAULT_SCHEDULE_LOCAL_TIME,
     InvalidScheduleInputError,
     ScheduledSlot,
+    _selectable_timezone_set,
     calculate_following_month_run,
     calculate_next_scheduled_run,
     list_selectable_timezones,
@@ -419,3 +421,95 @@ def test_calculate_next_scheduled_run_rejects_naive_now_or_aware_local_time():
             now_utc=datetime(2026, 3, 10, 8, 0, tzinfo=timezone.utc),
             attempted_local_periods="2026-03",
         )
+
+
+def test_selectable_timezone_set_is_cached_and_matches_selectable_list():
+    tz_set = _selectable_timezone_set()
+    assert isinstance(tz_set, frozenset)
+    assert _selectable_timezone_set() is tz_set
+    assert _selectable_timezone_set.cache_info().maxsize == 1
+    assert set(list_selectable_timezones()) == tz_set
+    assert "UTC" in tz_set
+    assert validate_iana_timezone("Europe/Berlin") == "Europe/Berlin"
+
+
+def test_century_non_leap_year_2100_clamps_february_and_restores_march():
+    feb_slot = resolve_local_slot(
+        year=2100,
+        month=2,
+        preferred_day=31,
+        time_zone="UTC",
+    )
+    assert feb_slot.local_date == date(2100, 2, 28)
+    assert feb_slot.effective_local_period == "2100-02"
+    assert feb_slot.clamped_from_day == 31
+
+    mar_slot = resolve_local_slot(
+        year=2100,
+        month=3,
+        preferred_day=31,
+        time_zone="UTC",
+    )
+    assert mar_slot.local_date == date(2100, 3, 31)
+    assert mar_slot.effective_local_period == "2100-03"
+    assert mar_slot.clamped_from_day is None
+
+    following_mar = calculate_following_month_run(
+        preferred_day=31,
+        time_zone="UTC",
+        after_local_period="2100-02",
+    )
+    assert following_mar == mar_slot
+
+    next_feb = calculate_next_scheduled_run(
+        preferred_day=31,
+        time_zone="UTC",
+        now_utc=datetime(2100, 2, 1, 8, 0, tzinfo=timezone.utc),
+    )
+    assert next_feb == feb_slot
+
+
+@pytest.mark.parametrize("active_tz", ["Asia/Tokyo", "America/Los_Angeles"])
+def test_europe_berlin_schedule_is_invariant_under_django_timezone_override(
+    active_tz,
+):
+    now_utc = datetime(2026, 3, 31, 22, 30, tzinfo=timezone.utc)
+    baseline_next = calculate_next_scheduled_run(
+        preferred_day=15,
+        time_zone="Europe/Berlin",
+        now_utc=now_utc,
+    )
+    baseline_slot = resolve_local_slot(
+        year=2026,
+        month=4,
+        preferred_day=15,
+        time_zone="Europe/Berlin",
+    )
+
+    with dj_timezone.override(active_tz):
+        assert dj_timezone.get_current_timezone_name() == active_tz
+        overridden_next = calculate_next_scheduled_run(
+            preferred_day=15,
+            time_zone="Europe/Berlin",
+            now_utc=now_utc,
+        )
+        overridden_slot = resolve_local_slot(
+            year=2026,
+            month=4,
+            preferred_day=15,
+            time_zone="Europe/Berlin",
+        )
+
+    assert overridden_next.utc_datetime == baseline_next.utc_datetime
+    assert overridden_next.local_datetime == baseline_next.local_datetime
+    assert (
+        overridden_next.effective_local_period == baseline_next.effective_local_period
+    )
+    assert overridden_next == baseline_next
+
+    assert overridden_slot.utc_datetime == baseline_slot.utc_datetime
+    assert overridden_slot.local_datetime == baseline_slot.local_datetime
+    assert (
+        overridden_slot.effective_local_period == baseline_slot.effective_local_period
+    )
+    assert overridden_slot == baseline_slot

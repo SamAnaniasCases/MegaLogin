@@ -257,7 +257,10 @@ def preview_mega_link_schedule(
         ),
     )
     is_simulated = _is_simulated_scheduling_mode()
-    can_enable, _, blocked_reason = _evaluate_link_enablement(link)
+    can_enable, _, blocked_reason = _evaluate_link_enablement(
+        link,
+        allow_in_progress=(schedule is not None and schedule.is_enabled),
+    )
 
     return SchedulePreview(
         link_id=link.pk,
@@ -278,16 +281,19 @@ def save_mega_link_schedule(
     preferred_day: int,
     time_zone: str,
     enable: bool = False,
+    desired_enabled: bool | None = None,
     expected_revision: int | None = None,
     now_utc: datetime | None = None,
 ) -> tuple[MegaLink, Schedule]:
     validated_day = validate_preferred_day(preferred_day)
     tz_name = validate_iana_timezone(time_zone)
     effective_now = _resolve_now_utc(now_utc)
-    if enable:
+    if desired_enabled is True or (desired_enabled is None and enable):
         _ensure_simulated_scheduling_only()
 
     enabled_reason = ""
+    newly_enabled = False
+    paused_from_enabled = False
     with transaction.atomic():
         link = (
             MegaLink.objects.select_for_update().filter(owner=owner, pk=link_id).first()
@@ -299,24 +305,22 @@ def save_mega_link_schedule(
         _validate_expected_revision(expected_revision, schedule)
 
         already_enabled = schedule is not None and schedule.is_enabled
-        should_be_enabled = enable or already_enabled
+        should_be_enabled = (
+            desired_enabled
+            if desired_enabled is not None
+            else (enable or already_enabled)
+        )
+        newly_enabled = should_be_enabled and not already_enabled
+        paused_from_enabled = not should_be_enabled and already_enabled
 
-        if enable:
-            _require_link_enablement(
-                owner_id=owner.pk,
-                link=link,
-                schedule=schedule,
-            )
-        elif already_enabled:
+        if should_be_enabled:
             _ensure_simulated_scheduling_only()
             _require_link_enablement(
                 owner_id=owner.pk,
                 link=link,
                 schedule=schedule,
-                allow_in_progress=True,
+                allow_in_progress=already_enabled,
             )
-
-        if should_be_enabled:
             slot = calculate_next_scheduled_run(
                 preferred_day=validated_day,
                 time_zone=tz_name,
@@ -371,6 +375,12 @@ def save_mega_link_schedule(
         ):
             link.automation_state = MegaLink.AUTOMATION_SCHEDULED
             link.save(update_fields=["automation_state", "updated_at"])
+        elif (
+            paused_from_enabled
+            and link.automation_state != MegaLink.AUTOMATION_DISABLED
+        ):
+            link.automation_state = MegaLink.AUTOMATION_DISABLED
+            link.save(update_fields=["automation_state", "updated_at"])
 
     _log_schedule_event(
         level=logging.INFO,
@@ -382,7 +392,7 @@ def save_mega_link_schedule(
         effective_local_period=schedule.effective_local_period,
         reason=save_reason,
     )
-    if enable:
+    if newly_enabled:
         _log_schedule_event(
             level=logging.INFO,
             event="schedule_enabled",
@@ -392,6 +402,17 @@ def save_mega_link_schedule(
             schedule_revision=schedule.schedule_revision,
             effective_local_period=schedule.effective_local_period,
             reason=enabled_reason,
+        )
+    elif paused_from_enabled:
+        _log_schedule_event(
+            level=logging.INFO,
+            event="schedule_disabled",
+            owner_id=owner.pk,
+            link_id=link.pk,
+            schedule_id=schedule.pk,
+            schedule_revision=schedule.schedule_revision,
+            effective_local_period=schedule.effective_local_period,
+            reason="owner_disabled",
         )
     return link, schedule
 

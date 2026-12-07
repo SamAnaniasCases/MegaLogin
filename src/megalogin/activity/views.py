@@ -136,6 +136,17 @@ def _build_current_schedule_summary(schedule: Schedule | None) -> dict[str, Any]
     }
 
 
+def _get_schedule_or_404(
+    owner: Owner,
+    *,
+    link_id: uuid.UUID,
+) -> Schedule | None:
+    try:
+        return get_owner_link_schedule(owner, link_id=link_id)
+    except MegaLinkNotFoundError as exc:
+        raise Http404("Linked MEGA account was not found.") from exc
+
+
 def _preview_for_link(
     owner: Owner,
     *,
@@ -144,12 +155,15 @@ def _preview_for_link(
     time_zone: str,
     enable_now_requested: bool,
 ) -> dict[str, Any]:
-    preview_obj = preview_mega_link_schedule(
-        owner,
-        link_id=link_id,
-        preferred_day=preferred_day,
-        time_zone=time_zone,
-    )
+    try:
+        preview_obj = preview_mega_link_schedule(
+            owner,
+            link_id=link_id,
+            preferred_day=preferred_day,
+            time_zone=time_zone,
+        )
+    except MegaLinkNotFoundError as exc:
+        raise Http404("Linked MEGA account was not found.") from exc
     return _build_preview_context(
         preview_obj,
         enable_now_requested=enable_now_requested,
@@ -195,13 +209,14 @@ def link_schedule_view(
             expected_revision = form.cleaned_data["expected_revision"]
 
             if intent == "confirm":
+                was_enabled = schedule is not None and schedule.is_enabled
                 try:
                     _, saved_schedule = save_mega_link_schedule(
                         owner,
                         link_id=link.pk,
                         preferred_day=preferred_day,
                         time_zone=time_zone,
-                        enable=enable_now,
+                        desired_enabled=enable_now,
                         expected_revision=expected_revision,
                     )
                 except MegaLinkNotFoundError as exc:
@@ -212,7 +227,7 @@ def link_schedule_view(
                     LiveMegaDisabledError,
                 ) as exc:
                     status_code = 409
-                    schedule = get_owner_link_schedule(owner, link_id=link.pk)
+                    schedule = _get_schedule_or_404(owner, link_id=link.pk)
                     if isinstance(exc, ScheduleRevisionConflictError):
                         form = _rebind_form_with_revision(
                             ScheduleEditForm,
@@ -230,11 +245,12 @@ def link_schedule_view(
                 except InvalidScheduleInputError as exc:
                     form.add_error(None, str(exc))
                 else:
-                    status_key = (
-                        "schedule_enabled"
-                        if saved_schedule.is_enabled
-                        else "schedule_saved"
-                    )
+                    if was_enabled and not saved_schedule.is_enabled:
+                        status_key = "schedule_disabled"
+                    elif saved_schedule.is_enabled:
+                        status_key = "schedule_enabled"
+                    else:
+                        status_key = "schedule_saved"
                     return redirect(f"{reverse('dashboard')}?mega={status_key}")
             else:
                 preview_context = _preview_for_link(
@@ -340,7 +356,7 @@ def link_schedule_enable_view(
             LiveMegaDisabledError,
         ) as exc:
             status_code = 409
-            schedule = get_owner_link_schedule(owner, link_id=link.pk)
+            schedule = _get_schedule_or_404(owner, link_id=link.pk)
             if schedule is None:
                 return render(
                     request,

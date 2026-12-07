@@ -1,4 +1,5 @@
 import calendar
+import functools
 import re
 from collections.abc import Collection
 from dataclasses import dataclass, replace
@@ -49,6 +50,12 @@ def validate_preferred_day(preferred_day: int) -> int:
     return preferred_day
 
 
+@functools.lru_cache(maxsize=1)
+def _selectable_timezone_set() -> frozenset[str]:
+    """Return the cached set of selectable IANA time zone names including UTC."""
+    return frozenset(available_timezones()) | {"UTC"}
+
+
 def validate_iana_timezone(time_zone: str) -> str:
     """Validate that time_zone is an exact, non-padded IANA time zone name."""
     if (
@@ -59,7 +66,7 @@ def validate_iana_timezone(time_zone: str) -> str:
         raise InvalidScheduleInputError(
             "Time zone must be a valid IANA time zone name."
         )
-    if time_zone not in available_timezones():
+    if time_zone not in _selectable_timezone_set():
         raise InvalidScheduleInputError(
             "Time zone must be a valid IANA time zone name."
         )
@@ -74,7 +81,7 @@ def validate_iana_timezone(time_zone: str) -> str:
 
 def list_selectable_timezones() -> tuple[str, ...]:
     """Return a sorted tuple of valid IANA time zones including UTC."""
-    return tuple(sorted(available_timezones() | {"UTC"}))
+    return tuple(sorted(_selectable_timezone_set()))
 
 
 def _validate_year_month(year: int, month: int) -> tuple[int, int]:

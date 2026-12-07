@@ -578,22 +578,14 @@ def test_verified_schedule_lifecycle_revisions_and_in_progress_semantics():
     assert sched.last_successful_scheduled_run_at is None
     assert sched.schedule_revision == 6
 
-    # In-progress state: blocks enable transitions, but edits with enable=False keep in_progress and schedule next month
+    # In-progress state: edits on an already-enabled schedule succeed and roll to next month,
+    # explicit pause via desired_enabled=False disables it, and newly enabling stays blocked.
     Schedule.objects.filter(pk=sched.pk).update(last_attempted_local_period="")
     MegaLink.objects.filter(pk=link.pk).update(
         automation_state=MegaLink.AUTOMATION_IN_PROGRESS
     )
     with pytest.raises(ScheduleEnablementBlockedError):
         enable_mega_link_schedule(owner, link_id=link.pk, now_utc=now_feb)
-    with pytest.raises(ScheduleEnablementBlockedError):
-        save_mega_link_schedule(
-            owner,
-            link_id=link.pk,
-            preferred_day=25,
-            time_zone="UTC",
-            enable=True,
-            now_utc=now_feb,
-        )
 
     link, sched = save_mega_link_schedule(
         owner,
@@ -610,6 +602,69 @@ def test_verified_schedule_lifecycle_revisions_and_in_progress_semantics():
     assert sched.next_due_at == datetime(2026, 3, 25, 9, 0, tzinfo=dt_timezone.utc)
     assert sched.last_successful_scheduled_run_at is None
     assert sched.schedule_revision == 7
+
+    link, sched = save_mega_link_schedule(
+        owner,
+        link_id=link.pk,
+        preferred_day=26,
+        time_zone="UTC",
+        desired_enabled=True,
+        expected_revision=7,
+        now_utc=now_feb,
+    )
+    assert link.automation_state == MegaLink.AUTOMATION_IN_PROGRESS
+    assert sched.is_enabled is True
+    assert sched.effective_local_period == "2026-03"
+    assert sched.next_due_at == datetime(2026, 3, 26, 9, 0, tzinfo=dt_timezone.utc)
+    assert sched.schedule_revision == 8
+
+    # Pausing via desired_enabled=False disables the schedule and resets automation_state
+    link, sched = save_mega_link_schedule(
+        owner,
+        link_id=link.pk,
+        preferred_day=27,
+        time_zone="Asia/Tokyo",
+        desired_enabled=False,
+        expected_revision=8,
+        now_utc=now_feb,
+    )
+    assert link.automation_state == MegaLink.AUTOMATION_DISABLED
+    assert sched.is_enabled is False
+    assert sched.preferred_day == 27
+    assert sched.time_zone == "Asia/Tokyo"
+    assert sched.next_due_at is None
+    assert sched.effective_local_period == ""
+    assert sched.schedule_revision == 9
+
+    # Newly enabling a paused schedule while AUTOMATION_IN_PROGRESS remains blocked
+    MegaLink.objects.filter(pk=link.pk).update(
+        automation_state=MegaLink.AUTOMATION_IN_PROGRESS
+    )
+    for attempt_call in (
+        lambda: enable_mega_link_schedule(owner, link_id=link.pk, now_utc=now_feb),
+        lambda: save_mega_link_schedule(
+            owner,
+            link_id=link.pk,
+            preferred_day=28,
+            time_zone="UTC",
+            enable=True,
+            now_utc=now_feb,
+        ),
+        lambda: save_mega_link_schedule(
+            owner,
+            link_id=link.pk,
+            preferred_day=28,
+            time_zone="UTC",
+            desired_enabled=True,
+            now_utc=now_feb,
+        ),
+    ):
+        with pytest.raises(ScheduleEnablementBlockedError):
+            attempt_call()
+    sched.refresh_from_db()
+    assert sched.is_enabled is False
+    assert sched.next_due_at is None
+    assert sched.schedule_revision == 9
 
 
 @pytest.mark.django_db
@@ -1089,3 +1144,120 @@ def test_suspend_schedule_for_locked_link_requires_transaction():
 
     with pytest.raises(RuntimeError):
         suspend_schedule_for_locked_link(link, reason="credentials_updated")
+
+
+@pytest.mark.django_db
+def test_save_schedule_desired_enabled_pause_and_in_progress_preview_and_logs(caplog):
+    public_b64, private_b64 = _generate_keypair_b64()
+    owner = _create_owner()
+    link_sched = _create_link(owner, public_b64, email="pause-sched@example.test")
+    link_prog = _create_link(owner, public_b64, email="pause-prog@example.test")
+    _verify_link(owner, link_sched, private_b64=private_b64)
+    _verify_link(owner, link_prog, private_b64=private_b64)
+
+    now = datetime(2026, 3, 5, 10, 0, tzinfo=dt_timezone.utc)
+    link_sched, sched_a = save_mega_link_schedule(
+        owner,
+        link_id=link_sched.pk,
+        preferred_day=10,
+        time_zone="UTC",
+        desired_enabled=True,
+        now_utc=now,
+    )
+    link_prog, sched_b = save_mega_link_schedule(
+        owner,
+        link_id=link_prog.pk,
+        preferred_day=12,
+        time_zone="UTC",
+        desired_enabled=True,
+        now_utc=now,
+    )
+    assert sched_a.is_enabled is True
+    assert sched_b.is_enabled is True
+
+    MegaLink.objects.filter(pk=link_prog.pk).update(
+        automation_state=MegaLink.AUTOMATION_IN_PROGRESS
+    )
+    in_prog_preview = preview_mega_link_schedule(
+        owner,
+        link_id=link_prog.pk,
+        preferred_day=20,
+        time_zone="Europe/Berlin",
+        now_utc=now,
+    )
+    assert in_prog_preview.can_enable is True
+    assert in_prog_preview.enable_blocked_reason == ""
+    assert in_prog_preview.slot.effective_local_period == "2026-04"
+
+    caplog.clear()
+    with caplog.at_level(logging.INFO, logger="megalogin.activity.security"):
+        # 1. Edit already-enabled in_progress schedule with desired_enabled=True -> no duplicate schedule_enabled
+        link_prog, sched_b = save_mega_link_schedule(
+            owner,
+            link_id=link_prog.pk,
+            preferred_day=20,
+            time_zone="Europe/Berlin",
+            desired_enabled=True,
+            expected_revision=sched_b.schedule_revision,
+            now_utc=now,
+        )
+        assert link_prog.automation_state == MegaLink.AUTOMATION_IN_PROGRESS
+        assert sched_b.is_enabled is True
+        assert sched_b.effective_local_period == "2026-04"
+        assert sched_b.next_due_at == datetime(
+            2026, 4, 20, 7, 0, tzinfo=dt_timezone.utc
+        )
+
+        # 2. Pause already-enabled scheduled link via desired_enabled=False
+        link_sched, sched_a = save_mega_link_schedule(
+            owner,
+            link_id=link_sched.pk,
+            preferred_day=18,
+            time_zone="Asia/Tokyo",
+            desired_enabled=False,
+            expected_revision=sched_a.schedule_revision,
+            now_utc=now,
+        )
+        assert link_sched.automation_state == MegaLink.AUTOMATION_DISABLED
+        assert sched_a.is_enabled is False
+        assert sched_a.preferred_day == 18
+        assert sched_a.time_zone == "Asia/Tokyo"
+        assert sched_a.next_due_at is None
+        assert sched_a.effective_local_period == ""
+
+        # 3. Pause already-enabled in_progress link via desired_enabled=False (even if live flags set)
+        with override_settings(MEGA_SCHEDULING_ENABLED=True):
+            link_prog, sched_b = save_mega_link_schedule(
+                owner,
+                link_id=link_prog.pk,
+                preferred_day=24,
+                time_zone="America/New_York",
+                desired_enabled=False,
+                expected_revision=sched_b.schedule_revision,
+                now_utc=now,
+            )
+        assert link_prog.automation_state == MegaLink.AUTOMATION_DISABLED
+        assert sched_b.is_enabled is False
+        assert sched_b.preferred_day == 24
+        assert sched_b.time_zone == "America/New_York"
+        assert sched_b.next_due_at is None
+        assert sched_b.effective_local_period == ""
+
+    messages = [
+        r.getMessage()
+        for r in caplog.records
+        if r.name == "megalogin.activity.security"
+    ]
+    assert not any("event=schedule_enabled" in m for m in messages)
+    saved_disabled = [
+        m
+        for m in messages
+        if "event=schedule_saved" in m and "reason=saved_disabled" in m
+    ]
+    disabled_events = [
+        m
+        for m in messages
+        if "event=schedule_disabled" in m and "reason=owner_disabled" in m
+    ]
+    assert len(saved_disabled) == 2
+    assert len(disabled_events) == 2
