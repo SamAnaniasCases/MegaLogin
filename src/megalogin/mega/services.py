@@ -13,12 +13,13 @@ from megalogin.mega.crypto import (
     CredentialEncryptionConfigError,
     encrypt_credential_envelope,
 )
-from megalogin.mega.models import MegaCredential, MegaLink
+from megalogin.mega.models import MegaCredential, MegaLink, MegaVerificationAttempt
 
 logger = logging.getLogger("megalogin.mega.security")
 
 _EMAIL_VALIDATOR = EmailValidator()
 _UNIQUE_OWNER_IDENTIFIER_CONSTRAINT = "mega_link_unique_owner_identifier"
+_ACTIVE_VERIFICATION_CONSTRAINT = "mega_verification_one_active_per_link"
 
 
 class MegaLinkError(Exception):
@@ -41,6 +42,10 @@ class AutomationUnavailableError(MegaLinkError):
     """Raised when enabling automation is blocked by current policy or verification gates."""
 
 
+class VerificationAlreadyInProgressError(MegaLinkError):
+    """Raised when a MEGA link already has a queued or running verification attempt."""
+
+
 def normalize_mega_identifier(raw_identifier: str) -> tuple[str, str]:
     if not isinstance(raw_identifier, str):
         raise ValueError("Enter a valid MEGA account email address.")
@@ -57,17 +62,41 @@ def normalize_mega_identifier(raw_identifier: str) -> tuple[str, str]:
     return display_identifier, normalized
 
 
-def _is_duplicate_link_integrity_error(exc: IntegrityError) -> bool:
+def _is_constraint_integrity_error(exc: IntegrityError, constraint_name: str) -> bool:
     cause = exc.__cause__
     diag = getattr(cause, "diag", None)
-    constraint_name = getattr(diag, "constraint_name", None)
-    if constraint_name == _UNIQUE_OWNER_IDENTIFIER_CONSTRAINT:
+    diag_constraint_name = getattr(diag, "constraint_name", None)
+    if diag_constraint_name == constraint_name:
         return True
-    return _UNIQUE_OWNER_IDENTIFIER_CONSTRAINT in str(exc)
+    return constraint_name in str(exc)
+
+
+def _is_duplicate_link_integrity_error(exc: IntegrityError) -> bool:
+    return _is_constraint_integrity_error(exc, _UNIQUE_OWNER_IDENTIFIER_CONSTRAINT)
+
+
+def _is_active_verification_integrity_error(exc: IntegrityError) -> bool:
+    return _is_constraint_integrity_error(exc, _ACTIVE_VERIFICATION_CONSTRAINT)
 
 
 def list_owner_mega_links(owner: Owner) -> list[MegaLink]:
     return list(MegaLink.objects.filter(owner=owner).order_by("created_at", "id"))
+
+
+def list_owner_mega_links_with_latest_verification(
+    owner: Owner,
+) -> list[tuple[MegaLink, MegaVerificationAttempt | None]]:
+    links = list(MegaLink.objects.filter(owner=owner).order_by("created_at", "id"))
+    if not links:
+        return []
+
+    latest_attempts = (
+        MegaVerificationAttempt.objects.filter(link_id__in=[link.pk for link in links])
+        .order_by("link_id", "-requested_at", "-id")
+        .distinct("link_id")
+    )
+    latest_by_link_id = {attempt.link_id: attempt for attempt in latest_attempts}
+    return [(link, latest_by_link_id.get(link.pk)) for link in links]
 
 
 def get_owner_mega_link(owner: Owner, *, link_id: uuid.UUID) -> MegaLink:
@@ -75,6 +104,52 @@ def get_owner_mega_link(owner: Owner, *, link_id: uuid.UUID) -> MegaLink:
     if link is None:
         raise MegaLinkNotFoundError("Linked MEGA account was not found.")
     return link
+
+
+def request_mega_link_verification(
+    owner: Owner,
+    *,
+    link_id: uuid.UUID,
+) -> MegaVerificationAttempt:
+    conflict_message = (
+        "A verification attempt is already in progress for this account. "
+        "Wait for it to finish before trying again."
+    )
+    with transaction.atomic():
+        link = (
+            MegaLink.objects.select_for_update().filter(owner=owner, pk=link_id).first()
+        )
+        if link is None:
+            raise MegaLinkNotFoundError("Linked MEGA account was not found.")
+
+        if MegaVerificationAttempt.objects.filter(
+            link=link,
+            status__in=[
+                MegaVerificationAttempt.STATUS_QUEUED,
+                MegaVerificationAttempt.STATUS_RUNNING,
+            ],
+        ).exists():
+            raise VerificationAlreadyInProgressError(conflict_message)
+
+        try:
+            with transaction.atomic():
+                attempt = MegaVerificationAttempt.objects.create(
+                    link=link,
+                    credential_version=link.current_credential_version,
+                )
+        except IntegrityError as exc:
+            if _is_active_verification_integrity_error(exc):
+                raise VerificationAlreadyInProgressError(conflict_message) from exc
+            raise
+
+    logger.info(
+        "event=mega_verification_requested owner_id=%s link_id=%s attempt_id=%s credential_version=%s",
+        owner.pk,
+        link.pk,
+        attempt.pk,
+        attempt.credential_version,
+    )
+    return attempt
 
 
 def create_mega_link(
@@ -166,6 +241,7 @@ def update_mega_link_credentials(
         raise ValueError("Enter a non-empty MEGA account password.")
 
     now = timezone.now()
+    cancelled_attempts: list[tuple[uuid.UUID, int]] = []
 
     with transaction.atomic():
         link = (
@@ -191,6 +267,27 @@ def update_mega_link_credentials(
                 link.pk,
             )
             raise
+
+        queued_attempts = list(
+            MegaVerificationAttempt.objects.select_for_update().filter(
+                link=link,
+                status=MegaVerificationAttempt.STATUS_QUEUED,
+            )
+        )
+        for attempt in queued_attempts:
+            attempt.status = MegaVerificationAttempt.STATUS_CANCELLED
+            attempt.overall_outcome = MegaVerificationAttempt.OUTCOME_CANCELLED
+            attempt.failure_code = "credentials_superseded"
+            attempt.finished_at = now
+            attempt.save(
+                update_fields=[
+                    "status",
+                    "overall_outcome",
+                    "failure_code",
+                    "finished_at",
+                ]
+            )
+            cancelled_attempts.append((attempt.pk, attempt.credential_version))
 
         link.current_credential_version = next_version
         link.verification_state = MegaLink.VERIFICATION_PENDING
@@ -221,6 +318,16 @@ def update_mega_link_credentials(
             },
         )
 
+    for attempt_id, credential_version in cancelled_attempts:
+        logger.info(
+            "event=mega_verification_cancelled owner_id=%s link_id=%s attempt_id=%s credential_version=%s reason=%s",
+            owner.pk,
+            link.pk,
+            attempt_id,
+            credential_version,
+            "credentials_superseded",
+        )
+
     logger.info(
         "event=mega_credentials_updated owner_id=%s link_id=%s credential_version=%s key_version=%s",
         owner.pk,
@@ -232,6 +339,8 @@ def update_mega_link_credentials(
 
 
 def remove_mega_link(owner: Owner, *, link_id: uuid.UUID) -> None:
+    now = timezone.now()
+    cancelled_attempts: list[tuple[uuid.UUID, int]] = []
     with transaction.atomic():
         link = (
             MegaLink.objects.select_for_update().filter(owner=owner, pk=link_id).first()
@@ -239,13 +348,50 @@ def remove_mega_link(owner: Owner, *, link_id: uuid.UUID) -> None:
         if link is None:
             raise MegaLinkNotFoundError("Linked MEGA account was not found.")
 
+        active_attempts = list(
+            MegaVerificationAttempt.objects.select_for_update().filter(
+                link=link,
+                status__in=[
+                    MegaVerificationAttempt.STATUS_QUEUED,
+                    MegaVerificationAttempt.STATUS_RUNNING,
+                ],
+            )
+        )
+        had_active_verification = bool(active_attempts)
+        for attempt in active_attempts:
+            if attempt.status == MegaVerificationAttempt.STATUS_QUEUED:
+                attempt.status = MegaVerificationAttempt.STATUS_CANCELLED
+                attempt.overall_outcome = MegaVerificationAttempt.OUTCOME_CANCELLED
+                attempt.failure_code = "link_removed"
+                attempt.finished_at = now
+                attempt.save(
+                    update_fields=[
+                        "status",
+                        "overall_outcome",
+                        "failure_code",
+                        "finished_at",
+                    ]
+                )
+                cancelled_attempts.append((attempt.pk, attempt.credential_version))
+
         MegaCredential.objects.filter(link=link).delete()
         link.delete()
 
+    for attempt_id, credential_version in cancelled_attempts:
+        logger.info(
+            "event=mega_verification_cancelled owner_id=%s link_id=%s attempt_id=%s credential_version=%s reason=%s",
+            owner.pk,
+            link_id,
+            attempt_id,
+            credential_version,
+            "link_removed",
+        )
+
     logger.info(
-        "event=mega_link_removed owner_id=%s link_id=%s",
+        "event=mega_link_removed owner_id=%s link_id=%s had_active_verification=%s",
         owner.pk,
         link_id,
+        str(had_active_verification).lower(),
     )
 
 
@@ -268,6 +414,12 @@ def set_mega_automation_enabled(
                 owner.pk,
                 link.pk,
             )
+            if link.verification_state == MegaLink.VERIFICATION_VERIFIED:
+                raise AutomationUnavailableError(
+                    "Automation is unavailable until monthly scheduling (F-06) and MEGA "
+                    "policy confirmation (V-03) are complete. Verification alone does not "
+                    "establish unattended feasibility or inactivity credit."
+                )
             raise AutomationUnavailableError(
                 "Automation is unavailable until account verification (F-03) and MEGA policy confirmation are complete."
             )

@@ -90,3 +90,15 @@ LOGIN_THROTTLE_MAX_BUCKETS = 1024
 
 CREDENTIAL_PUBLIC_KEY: str = os.environ.get("CREDENTIAL_PUBLIC_KEY", "")
 CREDENTIAL_KEY_VERSION: str = os.environ.get("CREDENTIAL_KEY_VERSION", "")
+
+PROCESS_ROLE: str = "web"
+MEGA_MODE: str = os.environ.get("MEGA_MODE", "simulated").strip().casefold()
+
+_FALSY_ENV_VALUES = frozenset({"", "0", "false", "no", "off"})
+
+
+def _parse_fail_closed_bool(name: str) -> bool:
+    return os.environ.get(name, "").strip().casefold() not in _FALSY_ENV_VALUES
+
+
+MEGA_LIVE_ENABLED: bool = _parse_fail_closed_bool("MEGA_LIVE_ENABLED")
