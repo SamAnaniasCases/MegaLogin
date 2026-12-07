@@ -15,10 +15,15 @@ from .crypto import (
 def _check_mega_mode(errors: list[CheckMessage]) -> None:
     mega_mode = getattr(settings, "MEGA_MODE", "")
     mega_live_enabled = getattr(settings, "MEGA_LIVE_ENABLED", True)
-    if mega_mode != "simulated" or mega_live_enabled is not False:
+    mega_scheduling_enabled = getattr(settings, "MEGA_SCHEDULING_ENABLED", True)
+    if (
+        mega_mode != "simulated"
+        or mega_live_enabled is not False
+        or mega_scheduling_enabled is not False
+    ):
         errors.append(
             Error(
-                "Live MEGA access is disabled; MEGA_MODE must be 'simulated' and MEGA_LIVE_ENABLED must be false.",
+                "Live MEGA access and scheduling are disabled; MEGA_MODE must be 'simulated' and MEGA_LIVE_ENABLED and MEGA_SCHEDULING_ENABLED must be false.",
                 id="megalogin.mega.E004",
             )
         )

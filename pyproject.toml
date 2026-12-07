@@ -7,6 +7,7 @@ dependencies = [
     "django>=5.2,<5.3",
     "psycopg[binary]>=3,<4",
     "PyNaCl>=1.5",
+    "tzdata>=2025.2",
 ]
 
 [dependency-groups]

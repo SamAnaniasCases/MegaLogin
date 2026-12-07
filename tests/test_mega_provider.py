@@ -1,7 +1,13 @@
+import base64
+import os
 import socket
+import subprocess
+import sys
+from pathlib import Path
 from unittest.mock import patch
 
 import pytest
+from django.core.checks import run_checks
 from django.test import override_settings
 
 from megalogin.mega.provider import (
@@ -334,3 +340,119 @@ def test_get_mega_provider_adapter_fails_closed_when_live_mode_or_flag_set(
     with override_settings(**settings_override):
         with pytest.raises(LiveMegaDisabledError):
             get_mega_provider_adapter()
+
+
+@pytest.mark.parametrize(
+    ("raw_value", "expected_enabled"),
+    [
+        ("", False),
+        ("0", False),
+        ("false", False),
+        ("  FALSE  ", False),
+        ("no", False),
+        ("off", False),
+        ("1", True),
+        ("true", True),
+        ("yes", True),
+        ("on", True),
+        ("unrecognized-value", True),
+    ],
+)
+def test_parse_fail_closed_bool_for_mega_scheduling_enabled(
+    raw_value, expected_enabled
+):
+    from megalogin.config.settings import _parse_fail_closed_bool
+
+    with patch.dict(os.environ, {"MEGA_SCHEDULING_ENABLED": raw_value}, clear=False):
+        assert _parse_fail_closed_bool("MEGA_SCHEDULING_ENABLED") is expected_enabled
+
+
+def test_system_check_e004_blocks_mega_scheduling_enabled_in_web_and_worker():
+    from nacl.public import PrivateKey
+
+    private_key = PrivateKey.generate()
+    private_b64 = base64.b64encode(bytes(private_key)).decode("ascii")
+    public_b64 = base64.b64encode(bytes(private_key.public_key)).decode("ascii")
+    clean_env = {k: v for k, v in os.environ.items() if k != "CREDENTIAL_PRIVATE_KEY"}
+
+    with (
+        patch.dict(os.environ, clean_env, clear=True),
+        override_settings(
+            PROCESS_ROLE="web",
+            CREDENTIAL_PUBLIC_KEY=public_b64,
+            CREDENTIAL_KEY_VERSION="v1",
+            MEGA_MODE="simulated",
+            MEGA_LIVE_ENABLED=False,
+            MEGA_SCHEDULING_ENABLED=True,
+        ),
+    ):
+        web_errors = [
+            error
+            for error in run_checks()
+            if error.id and error.id.startswith("megalogin.mega.")
+        ]
+    assert [error.id for error in web_errors] == ["megalogin.mega.E004"]
+
+    with override_settings(
+        PROCESS_ROLE="worker",
+        CREDENTIAL_PRIVATE_KEY=private_b64,
+        CREDENTIAL_PUBLIC_KEY="",
+        CREDENTIAL_KEY_VERSION="",
+        MEGA_MODE="simulated",
+        MEGA_LIVE_ENABLED=False,
+        MEGA_SCHEDULING_ENABLED=True,
+    ):
+        worker_errors = [
+            error
+            for error in run_checks()
+            if error.id and error.id.startswith("megalogin.mega.")
+        ]
+    assert [error.id for error in worker_errors] == ["megalogin.mega.E004"]
+
+
+@pytest.mark.parametrize(
+    ("raw_value", "should_pass"),
+    [
+        ("", True),
+        ("false", True),
+        ("true", False),
+        ("unrecognized-value", False),
+    ],
+)
+def test_web_settings_mega_scheduling_enabled_subprocess_fail_closed(
+    raw_value, should_pass
+):
+    from nacl.public import PrivateKey
+
+    public_b64 = base64.b64encode(bytes(PrivateKey.generate().public_key)).decode(
+        "ascii"
+    )
+    env = os.environ.copy()
+    for key in (
+        "CREDENTIAL_PRIVATE_KEY",
+        "MEGA_MODE",
+        "MEGA_LIVE_ENABLED",
+        "MEGA_SCHEDULING_ENABLED",
+        "PROCESS_ROLE",
+    ):
+        env.pop(key, None)
+    env["DJANGO_SECRET_KEY"] = "synthetic-subprocess-django-secret-key"
+    env["POSTGRES_PASSWORD"] = "synthetic-subprocess-postgres-password"
+    env["CREDENTIAL_PUBLIC_KEY"] = public_b64
+    env["CREDENTIAL_KEY_VERSION"] = "v1"
+    if raw_value != "":
+        env["MEGA_SCHEDULING_ENABLED"] = raw_value
+
+    result = subprocess.run(
+        [sys.executable, "manage.py", "check", "--settings=megalogin.config.settings"],
+        cwd=Path(__file__).resolve().parents[1],
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+
+    if should_pass:
+        assert result.returncode == 0, result.stderr
+    else:
+        assert result.returncode != 0
+        assert "megalogin.mega.E004" in result.stderr
