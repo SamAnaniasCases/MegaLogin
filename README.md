@@ -55,6 +55,25 @@ Press Ctrl+C in the startup shell and run `docker compose down` there to stop Po
 
 Bootstrap 5.3.8 CSS and its MIT license are vendored in `src/megalogin/static/vendor/bootstrap/`. The browser loads the stylesheet from the local server. [Upstream release](https://github.com/twbs/bootstrap/releases/tag/v5.3.8)
 
+### Test simulated MEGA verification locally
+
+To exercise simulated MEGA account verification end to end, generate a matching X25519 keypair once, put only `CREDENTIAL_PUBLIC_KEY` (and `CREDENTIAL_KEY_VERSION`) in the web shell, and keep `CREDENTIAL_PRIVATE_KEY` in a separate worker shell (never set `CREDENTIAL_PRIVATE_KEY` on the web process):
+
+```powershell
+# Generate a matching ephemeral keypair (put PUBLIC in the web shell and PRIVATE in the worker shell)
+uv run --locked python -c "import base64; from nacl.public import PrivateKey; k = PrivateKey.generate(); print('PUBLIC =', base64.b64encode(bytes(k.public_key)).decode()); print('PRIVATE =', base64.b64encode(bytes(k)).decode())"
+```
+
+After queuing verification for a linked account in the dashboard, open a separate PowerShell window with `POSTGRES_PASSWORD`, `DJANGO_SECRET_KEY`, and `CREDENTIAL_PRIVATE_KEY` set (and without `CREDENTIAL_PUBLIC_KEY` or `CREDENTIAL_KEY_VERSION`) and run the simulated verification worker:
+
+```powershell
+$env:MEGA_MODE = "simulated"
+uv run --locked python manage.py check --settings=megalogin.config.worker
+uv run --locked python manage.py run_mega_verification --settings=megalogin.config.worker
+# Optional: simulate a specific outcome (e.g. confirmed, invalid_credentials, mfa_required, signout_unconfirmed)
+uv run --locked python manage.py run_mega_verification --settings=megalogin.config.worker --scenario=confirmed
+```
+
 ## Verify a pull request
 
 The workflow runs four jobs on pull requests targeting `main`. Use a clean standalone clone for local reproduction so the secret scanner can read the Git objects inside its read-only checkout mount. On a Linux machine with Docker, Bash, OpenSSL and uv 0.13.13, run the following from the clone root. Free loopback port 55432 for QA. The scripts create fresh PostgreSQL 17 containers, generate temporary values, and remove the containers on exit.
