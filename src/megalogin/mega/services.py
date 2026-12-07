@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 import uuid
+from typing import cast
 
 from django.core.exceptions import ValidationError
 from django.core.validators import EmailValidator
@@ -9,6 +10,7 @@ from django.db import IntegrityError, transaction
 from django.utils import timezone
 
 from megalogin.accounts.models import Owner
+from megalogin.activity.models import Schedule
 from megalogin.mega.crypto import (
     CredentialEncryptionConfigError,
     encrypt_credential_envelope,
@@ -83,6 +85,17 @@ def list_owner_mega_links(owner: Owner) -> list[MegaLink]:
     return list(MegaLink.objects.filter(owner=owner).order_by("created_at", "id"))
 
 
+def _latest_attempts_by_link_id(
+    links: list[MegaLink],
+) -> dict[uuid.UUID, MegaVerificationAttempt]:
+    latest_attempts = (
+        MegaVerificationAttempt.objects.filter(link_id__in=[link.pk for link in links])
+        .order_by("link_id", "-requested_at", "-id")
+        .distinct("link_id")
+    )
+    return {attempt.link_id: attempt for attempt in latest_attempts}
+
+
 def list_owner_mega_links_with_latest_verification(
     owner: Owner,
 ) -> list[tuple[MegaLink, MegaVerificationAttempt | None]]:
@@ -90,13 +103,27 @@ def list_owner_mega_links_with_latest_verification(
     if not links:
         return []
 
-    latest_attempts = (
-        MegaVerificationAttempt.objects.filter(link_id__in=[link.pk for link in links])
-        .order_by("link_id", "-requested_at", "-id")
-        .distinct("link_id")
-    )
-    latest_by_link_id = {attempt.link_id: attempt for attempt in latest_attempts}
+    latest_by_link_id = _latest_attempts_by_link_id(links)
     return [(link, latest_by_link_id.get(link.pk)) for link in links]
+
+
+def list_owner_mega_links_for_dashboard(
+    owner: Owner,
+) -> list[tuple[MegaLink, MegaVerificationAttempt | None, Schedule | None]]:
+    links = list(
+        MegaLink.objects.filter(owner=owner)
+        .select_related("schedule")
+        .order_by("created_at", "id")
+    )
+    if not links:
+        return []
+
+    latest_by_link_id = _latest_attempts_by_link_id(links)
+    rows: list[tuple[MegaLink, MegaVerificationAttempt | None, Schedule | None]] = []
+    for link in links:
+        schedule = cast(Schedule | None, getattr(link, "schedule", None))
+        rows.append((link, latest_by_link_id.get(link.pk), schedule))
+    return rows
 
 
 def get_owner_mega_link(owner: Owner, *, link_id: uuid.UUID) -> MegaLink:
@@ -318,6 +345,10 @@ def update_mega_link_credentials(
             },
         )
 
+        from megalogin.activity.services import suspend_schedule_for_locked_link
+
+        suspend_schedule_for_locked_link(link, reason="credentials_updated")
+
     for attempt_id, credential_version in cancelled_attempts:
         logger.info(
             "event=mega_verification_cancelled owner_id=%s link_id=%s attempt_id=%s credential_version=%s reason=%s",
@@ -401,6 +432,23 @@ def set_mega_automation_enabled(
     link_id: uuid.UUID,
     enabled: bool,
 ) -> MegaLink:
+    from megalogin.activity.services import (
+        ScheduleEnablementBlockedError,
+        ScheduleNotConfiguredError,
+        disable_mega_link_schedule,
+        enable_mega_link_schedule,
+    )
+
+    if not enabled:
+        disabled_link, _ = disable_mega_link_schedule(owner, link_id=link_id)
+        return disabled_link
+
+    unconfigured_message = (
+        "Configure a monthly schedule (F-06) before enabling simulated scheduling. "
+        "Verification alone does not establish unattended feasibility or inactivity "
+        "credit; live MEGA execution remains disabled pending policy confirmation (V-03)."
+    )
+
     with transaction.atomic():
         link = (
             MegaLink.objects.select_for_update().filter(owner=owner, pk=link_id).first()
@@ -408,24 +456,33 @@ def set_mega_automation_enabled(
         if link is None:
             raise MegaLinkNotFoundError("Linked MEGA account was not found.")
 
-        if enabled:
+        is_currently_verified = (
+            link.verification_state == MegaLink.VERIFICATION_VERIFIED
+            and link.verified_credential_version == link.current_credential_version
+        )
+        if not is_currently_verified:
             logger.warning(
                 "event=mega_automation_blocked owner_id=%s link_id=%s",
                 owner.pk,
                 link.pk,
             )
-            if link.verification_state == MegaLink.VERIFICATION_VERIFIED:
-                raise AutomationUnavailableError(
-                    "Automation is unavailable until monthly scheduling (F-06) and MEGA "
-                    "policy confirmation (V-03) are complete. Verification alone does not "
-                    "establish unattended feasibility or inactivity credit."
-                )
             raise AutomationUnavailableError(
                 "Automation is unavailable until account verification (F-03) and MEGA policy confirmation are complete."
             )
 
-        if link.automation_state != MegaLink.AUTOMATION_DISABLED:
-            link.automation_state = MegaLink.AUTOMATION_DISABLED
-            link.save(update_fields=["automation_state", "updated_at"])
+        if not Schedule.objects.filter(link=link).exists():
+            logger.warning(
+                "event=mega_automation_blocked owner_id=%s link_id=%s",
+                owner.pk,
+                link.pk,
+            )
+            raise AutomationUnavailableError(unconfigured_message)
 
-    return link
+        try:
+            updated_link, _ = enable_mega_link_schedule(owner, link_id=link.pk)
+        except ScheduleNotConfiguredError as exc:
+            raise AutomationUnavailableError(unconfigured_message) from exc
+        except ScheduleEnablementBlockedError as exc:
+            raise AutomationUnavailableError(str(exc)) from exc
+
+    return updated_link
