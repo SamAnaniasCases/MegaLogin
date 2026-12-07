@@ -128,8 +128,8 @@
     - `calculate_next_scheduled_run(*, preferred_day: int, time_zone: str, now_utc: datetime, local_time: time = DEFAULT_SCHEDULE_LOCAL_TIME, attempted_local_periods: Collection[str] = (), current_month_in_progress: bool = False) -> ScheduledSlot`
     - `calculate_following_month_run(*, preferred_day: int, time_zone: str, after_local_period: str, local_time: time = DEFAULT_SCHEDULE_LOCAL_TIME) -> ScheduledSlot`
 
-- [ ] Add `"tzdata>=2025.2"` to `project.dependencies` in `pyproject.toml` and refresh `uv.lock` (`uv lock`), confirming `tzdata` is resolved unconditionally across all platforms.
-- [ ] Write failing unit tests in `tests/test_activity_calendar.py` and extend `tests/test_mega_provider.py` covering:
+- [x] Add `"tzdata>=2025.2"` to `project.dependencies` in `pyproject.toml` and refresh `uv.lock` (`uv lock`), confirming `tzdata` is resolved unconditionally across all platforms.
+- [x] Write failing unit tests in `tests/test_activity_calendar.py` and extend `tests/test_mega_provider.py` covering:
   - Day clamping & return to preferred day: day `31` across 2026-01 -> Jan 31, 2026-02 (non-leap) -> Feb 28 (`clamped_from_day=31`), 2026-03 -> Mar 31 (`clamped_from_day=None`), 2026-04 -> Apr 30, 2026-05 -> May 31; leap year 2028-02 -> Feb 29 -> 2028-03 -> Mar 31; century non-leap 2100-02 -> Feb 28; day `29` & `30` clamping.
   - DST transitions (with explicit fixed clocks and test `local_time`): spring-forward skipped time `America/New_York` 2026-03-08 `02:30` resolves to exact `03:00:00 EDT` (`-04:00`, `dst_adjustment="skipped_next_valid"`); 30-minute spring-forward `Australia/Lord_Howe` 2026-10-04 `02:15` resolves to `02:30:00+11:00`; midnight spring-forward `America/Havana` 2026-03-08 `00:30` resolves to `01:00:00-04:00`; fall-back repeated time `America/New_York` 2026-11-01 `01:30` resolves to first occurrence `fold=0` (`01:30:00 EDT`, `-04:00`, `dst_adjustment="repeated_first_occurrence"`).
   - Edit & re-enable rules using fixed clocks:
@@ -140,11 +140,11 @@
   - Device/Django active time zone independence: activating `Asia/Tokyo` or `America/Los_Angeles` via `django.utils.timezone.override(...)` does not change `utc_datetime`, `local_datetime`, or `effective_local_period` for an `Europe/Berlin` schedule.
   - Input validation: rejects day `0`, `32`, `-1`, `True`, non-int; rejects empty string, whitespace-padded zone, `"Invalid/Zone"`, `"UTC+8"`, `"../UTC"`, naive `now_utc`, aware `local_time`; accepts `"UTC"`, `"America/New_York"`, `"Asia/Manila"`, `"Pacific/Auckland"`.
   - System check `E004`: setting `MEGA_SCHEDULING_ENABLED=True` (via `override_settings` or env) fails closed with `megalogin.mega.E004` in both `web` and `worker` roles; leaving it unset passes both roles.
-- [ ] Run `uv run --locked pytest -q tests/test_activity_calendar.py tests/test_mega_provider.py` and confirm failure.
-- [ ] Implement `megalogin.activity` app (`__init__.py`, `apps.py`, `calendar.py`), update `settings.py` and `checks.py`.
-- [ ] Run `uv run --locked pytest -q tests/test_activity_calendar.py tests/test_mega_provider.py tests/test_scaffold.py`, `uv run --locked ruff format --check .`, `uv run --locked ruff check .`, and `uv run --locked mypy src manage.py`. Expected: all pass, zero lint/type errors.
+- [x] Run `uv run --locked pytest -q tests/test_activity_calendar.py tests/test_mega_provider.py` and confirm failure.
+- [x] Implement `megalogin.activity` app (`__init__.py`, `apps.py`, `calendar.py`), update `settings.py` and `checks.py`.
+- [x] Run `uv run --locked pytest -q tests/test_activity_calendar.py tests/test_mega_provider.py tests/test_scaffold.py`, `uv run --locked ruff format --check .`, `uv run --locked ruff check .`, and `uv run --locked mypy src manage.py`. Expected: all pass, zero lint/type errors.
 
-**Evidence** _Pending implementation._
+**Evidence** 2026-12-07 (`5343842`). TDD RED -> GREEN: `tzdata==2026.6` locked unconditionally in `uv.lock`; 130 passed across `tests/test_activity_calendar.py`, `tests/test_mega_provider.py`, and `tests/test_scaffold.py` against PG17; `ruff format --check .`, `ruff check .`, `mypy src manage.py`, and `manage.py check --deploy` passed. Independent task review approved.
 
 ### Task 2 · PostgreSQL 17 `Schedule` model, migrations, atomic schedule services, and F-02/F-03 lifecycle integration
 
@@ -171,7 +171,7 @@
   - `src/megalogin/mega/worker_service.py`:
     - `_persist_verification_result` preserves `link.automation_state` on confirmed reverification and calls `suspend_schedule_for_locked_link(link, reason="verification_failed")` on failed/MFA/partial/unconfirmed reverification.
 
-- [ ] Write failing PostgreSQL 17 integration, constraint, concurrency, and lifecycle tests in `tests/test_activity_schedule_services.py` covering:
+- [x] Write failing PostgreSQL 17 integration, constraint, concurrency, and lifecycle tests in `tests/test_activity_schedule_services.py` covering:
   - DB constraints: `IntegrityError` on `preferred_day=0` and `preferred_day=32`, `schedule_revision=0`, `time_zone=""`, `is_enabled=True` with `next_due_at=None` or invalid `effective_local_period` (`""`, `"2026-13"`, `"2026-00"`), `is_enabled=False` with non-null `next_due_at` or non-empty `effective_local_period`, invalid `last_attempted_local_period`, and duplicate `Schedule` for the same `MegaLink`.
   - Eligibility & verification gating: `enable_mega_link_schedule` and `save_mega_link_schedule(..., enable=True)` reject `pending_verification`, `authentication_required`, and stale-version links with `ScheduleEnablementBlockedError`, leaving `automation_state="disabled"`, `is_enabled=False`, and `next_due_at=None`; fail closed (`LiveMegaDisabledError`) if `MEGA_MODE != "simulated"` or `MEGA_LIVE_ENABLED` or `MEGA_SCHEDULING_ENABLED` is truthy.
   - Verified link schedule lifecycle: save disabled -> enable -> edit day/zone (recomputes `next_due_at` & `effective_local_period`, bumps `schedule_revision`) -> disable (clears `next_due_at` and `effective_local_period`, preserves `preferred_day` & `time_zone`, bumps `schedule_revision`) -> re-enable (recomputes `next_due_at`).
@@ -182,11 +182,11 @@
     - Removing Link A hard-deletes Link A's `Schedule` via `CASCADE` without touching Link B's `Schedule`.
   - Concurrency (`ThreadPoolExecutor`, `django_db(transaction=True)`): racing `update_mega_link_credentials` against `enable_mega_link_schedule` on the same link never leaves `Schedule.is_enabled=True` on an unverified link; concurrent `save_mega_link_schedule` with `expected_revision` rejects stale revision with `ScheduleRevisionConflictError` and maintains consistent `MegaLink`/`Schedule` state.
   - Zero `MegaCredential.ciphertext` SQL queries across all schedule services, and sanitized `megalogin.activity.security` logs (zero passwords, emails, keys, or ciphertext).
-- [ ] Run `uv run --locked pytest -q tests/test_activity_schedule_services.py` and confirm failure.
-- [ ] Implement `activity/models.py`, generate `activity/migrations/0001_initial.py`, implement `activity/services.py`, update `mega/services.py`, `mega/worker_service.py`, and the exact F-03 message assertion in `tests/test_mega_verification_worker.py`.
-- [ ] Run `uv run --locked python manage.py migrate --noinput`, rollback & re-apply (`migrate activity zero --noinput` then `migrate --noinput`), `uv run --locked python manage.py makemigrations --check --dry-run`, `uv run --locked pytest -q tests/test_activity_schedule_services.py tests/test_mega_models_services.py tests/test_mega_verification_worker.py`, `uv run --locked ruff check .`, and `uv run --locked mypy src manage.py`.
+- [x] Run `uv run --locked pytest -q tests/test_activity_schedule_services.py` and confirm failure.
+- [x] Implement `activity/models.py`, generate `activity/migrations/0001_initial.py`, implement `activity/services.py`, update `mega/services.py`, `mega/worker_service.py`, and the exact F-03 message assertion in `tests/test_mega_verification_worker.py`.
+- [x] Run `uv run --locked python manage.py migrate --noinput`, rollback & re-apply (`migrate activity zero --noinput` then `migrate --noinput`), `uv run --locked python manage.py makemigrations --check --dry-run`, `uv run --locked pytest -q tests/test_activity_schedule_services.py tests/test_mega_models_services.py tests/test_mega_verification_worker.py`, `uv run --locked ruff check .`, and `uv run --locked mypy src manage.py`.
 
-**Evidence** _Pending implementation._
+**Evidence** 2026-12-07 (`72fc03c`). TDD RED -> GREEN: PostgreSQL 17 migrations (`migrate --noinput`, `migrate activity zero --noinput`, `migrate --noinput`, `makemigrations --check --dry-run`) clean; 49 passed across `test_activity_schedule_services.py`, `test_mega_models_services.py`, and `test_mega_verification_worker.py` (315 passed across all non-browser `activity`/`mega`/`scaffold` suites); `ruff format --check .`, `ruff check .`, `mypy src manage.py`, and web/deploy/worker `manage.py check` passed. Independent task review approved.
 
 ### Task 3 · Owner-only server-rendered schedule routes, preview-before-confirm UI, `/dashboard/` integration, and web/secret-canary tests
 
@@ -209,7 +209,7 @@
   - Adds per-link `Monthly schedule` and `Last successful scheduled run` rows (showing preferred day, IANA time zone, next planned run in selected zone + UTC when enabled, `"Not configured"` when unconfigured, `"Paused — next run unavailable"` when disabled/suspended after credential rotation, and `"None yet"` when `last_successful_scheduled_run_at is None`), plus per-link schedule actions (`Configure schedule` / `Edit schedule`, `Enable schedule` link to preview page when verified & disabled, `Disable schedule` POST form when enabled).
   - Strictly preserves `pending_card.lower().count("disabled") == 1` and `"Pending verification"` uniqueness inside unverified cards.
 
-- [ ] Write failing web tests in `tests/test_activity_schedule_views.py` covering:
+- [x] Write failing web tests in `tests/test_activity_schedule_views.py` covering:
   - Anonymous `GET`/`POST` to all 3 schedule routes (existing & unknown UUID) -> `302 /login/`, `Cache-Control: no-store`, zero private content, zero DB writes.
   - Authenticated non-owner (regular user and superuser) `GET`/`POST` to all 3 schedule routes (existing & unknown UUID) -> `403`, `Cache-Control: no-store`, body `"Access denied."`, zero private content.
   - CSRF enforcement (`403`) on all 3 `POST` routes; `GET .../schedule/disable/` -> `405` (`no-store`); unknown `link_id` for owner -> `404` on all 3 routes.
@@ -218,11 +218,11 @@
   - Full verified-link preview -> confirm -> edit -> disable -> re-enable preview -> re-enable confirm flow across two independent links (verifying exact effective next date, IANA zone, UTC instant, simulated-mode / V-03 copy, `Last successful scheduled run: None yet`, zero `ciphertext` SQL queries via `_assert_no_ciphertext_query`, and cross-link isolation).
   - Post-credential-rotation dashboard state: Link A resets to `Pending verification`, `Disabled`, next run cleared/unavailable, preferred day & time zone retained; Link B remains `Scheduled` untouched.
   - Secret-canary test across schedule forms, invalid/409 responses, dashboard renders, redirect headers, `Schedule` DB rows, and `megalogin.activity.security` / `megalogin.mega.security` logs.
-- [ ] Run `uv run --locked pytest -q tests/test_activity_schedule_views.py` and confirm failure.
-- [ ] Implement `activity/forms.py`, `activity/views.py`, `activity/urls.py`, mount in `config/urls.py`, update `accounts/views.py`, `mega/views.py`, `templates/accounts/dashboard.html`, create `templates/activity/schedule_edit.html` and `templates/activity/schedule_enable.html`, and update the verified-link copy assertion in `tests/test_mega_verification_views.py`.
-- [ ] Run `uv run --locked pytest -q tests/test_activity_schedule_views.py tests/test_mega_verification_views.py tests/test_mega_views.py tests/test_owner_access.py tests/test_owner_sessions.py tests/test_owner_setup.py tests/test_scaffold.py`, `uv run --locked python manage.py check --deploy --fail-level WARNING --settings=megalogin.config.ci_deploy`, `uv run --locked ruff check .`, and `uv run --locked mypy src manage.py`.
+- [x] Run `uv run --locked pytest -q tests/test_activity_schedule_views.py` and confirm failure.
+- [x] Implement `activity/forms.py`, `activity/views.py`, `activity/urls.py`, mount in `config/urls.py`, update `accounts/views.py`, `mega/views.py`, `templates/accounts/dashboard.html`, create `templates/activity/schedule_edit.html` and `templates/activity/schedule_enable.html`, and update the verified-link copy assertion in `tests/test_mega_verification_views.py`.
+- [x] Run `uv run --locked pytest -q tests/test_activity_schedule_views.py tests/test_mega_verification_views.py tests/test_mega_views.py tests/test_owner_access.py tests/test_owner_sessions.py tests/test_owner_setup.py tests/test_scaffold.py`, `uv run --locked python manage.py check --deploy --fail-level WARNING --settings=megalogin.config.ci_deploy`, `uv run --locked ruff check .`, and `uv run --locked mypy src manage.py`.
 
-**Evidence** _Pending implementation._
+**Evidence** 2026-12-07 (`f3407f3`, amended from `b34fa39` to replace `"kv-sched-canary-2"` with `"kv-sched-2"` for Gitleaks). TDD RED -> GREEN: 179 passed across `test_activity_schedule_views.py` (52 new tests), `test_mega_verification_views.py`, `test_mega_views.py`, `test_owner_access.py`, `test_owner_sessions.py`, `test_owner_setup.py`, and `test_scaffold.py`; all 4 existing Playwright Chromium suites (`test_public_scaffold.py`, `test_owner_journey.py`, `test_mega_link_journey.py`, `test_mega_verification_journey.py`) passed unmodified; `manage.py check`, `check --deploy --fail-level WARNING --settings=megalogin.config.ci_deploy`, `ruff format --check .`, `ruff check .`, and `mypy src manage.py` passed. Independent task review approved.
 
 ### Task 4 · Playwright Chromium schedule journey, Alpine `zoneinfo` CI check, and full verification
 
@@ -230,7 +230,7 @@
 
 **Interfaces** End-to-end Chromium journey exercising the real web `live_server` (no `CREDENTIAL_PRIVATE_KEY`) alongside an isolated worker subprocess for verifying Link A, with `service_workers="block"` and zero external browser requests (`restrict_to_server`).
 
-- [ ] Write `tests/browser/test_activity_schedule_journey.py` exercising in Chromium:
+- [x] Write `tests/browser/test_activity_schedule_journey.py` exercising in Chromium:
   - Owner signs in, links synthetic Link A and Link B, verifies Link A via isolated worker subprocess (`--scenario=confirmed`) while leaving Link B unverified (`Pending verification`).
   - Owner clicks **Configure schedule** on Link A, selects day `31` and `America/New_York`, clicks **Preview schedule**, verifies the preview shows the effective next date (clamped if applicable), `09:00`, `America/New_York`, UTC equivalent, and simulated-mode / V-03 notice, then checks enable and clicks **Confirm and save schedule** -> `/dashboard/?mega=schedule_enabled` shows Link A `Scheduled` with next planned run, `America/New_York`, `Last successful scheduled run: None yet`, and simulated-mode / V-03 copy, while Link B remains `Pending verification` and `Disabled`.
   - Owner clicks **Edit schedule** on Link A, changes to day `15` and `Asia/Tokyo`, previews the updated effective date & zone before confirming, confirms -> `/dashboard/` updates Link A to day `15` and `Asia/Tokyo`.
@@ -239,8 +239,8 @@
   - Owner updates Link A's credentials -> `/dashboard/?mega=credentials_updated` shows Link A back to `Pending verification` and `Disabled` with next run unavailable while preserving day `15` and `Asia/Tokyo`; Link B remains untouched.
   - Owner removes Link A -> Link A and its `Schedule` row are deleted in PostgreSQL while Link B remains intact.
   - Asserts throughout that zero synthetic MEGA passwords, owner passwords, or `CREDENTIAL_PRIVATE_KEY` appear in DOM text, HTML source, URLs, `window.localStorage`, `window.sessionStorage`, or worker stdout/stderr, and `blocked_requests == []`.
-- [ ] Update `scripts/ci/image.sh` (preserving LF line endings) to verify `zoneinfo.ZoneInfo("America/New_York")` and `len(zoneinfo.available_timezones()) > 0` inside the built Alpine image, and update `README.md`.
-- [ ] Run the full verification suite against disposable PostgreSQL 17:
+- [x] Update `scripts/ci/image.sh` (preserving LF line endings) to verify `zoneinfo.ZoneInfo("America/New_York")` and `len(zoneinfo.available_timezones()) > 0` inside the built Alpine image, and update `README.md`.
+- [x] Run the full verification suite against disposable PostgreSQL 17:
   - `uv sync --locked`
   - `uv run --locked ruff format --check .`
   - `uv run --locked ruff check .`
@@ -254,9 +254,9 @@
   - `pip-audit --strict --no-deps --disable-pip` against locked export
   - Gitleaks scan (`scripts/ci/secrets.sh` / clean archive `dir` + git range scan)
   - Alpine `Dockerfile` build, PostgreSQL 17 web + worker + `E003` + `zoneinfo` checks, and Trivy scan (`scripts/ci/image.sh`)
-- [ ] Record all verification results in this plan's **Evidence** sections and **Progress log**, mark completed criteria, and update [ROADMAP.md](../ROADMAP.md).
+- [x] Record all verification results in this plan's **Evidence** sections and **Progress log**, mark completed criteria, and update [ROADMAP.md](../ROADMAP.md).
 
-**Evidence** _Pending implementation._
+**Evidence** 2026-12-07 (`8757979`). All local QA, security, and Alpine container checks passed on disposable PostgreSQL 17: `uv sync --locked` (57 resolved / 56 checked), `ruff format --check .` (83 files), `ruff check .`, `mypy src manage.py` (50 files) & `mypy src manage.py tests/browser/test_activity_schedule_journey.py` (51 files), web `manage.py check`, worker `manage.py check --settings=megalogin.config.worker` (without `CREDENTIAL_PUBLIC_KEY` / `CREDENTIAL_KEY_VERSION`), negative web `E003` check (`exit=1`), negative `MEGA_SCHEDULING_ENABLED=true` `E004` check (`exit=1`), `makemigrations --check --dry-run`, `migrate --noinput` + rollback/re-apply (`migrate activity zero --noinput` -> `migrate --noinput`) + `migrate --check`, `check --deploy --fail-level WARNING --settings=megalogin.config.ci_deploy`, full `pytest -q` (**416 passed** in 157.84s, including all preserved F-01/F-02/F-03/scaffold suites and all 5 Playwright Chromium suites), `pip-audit --strict --no-deps --disable-pip` (0 vulnerabilities across 57 locked packages), Gitleaks `v8.24.3` (`git --log-opts="d491575..HEAD"` 5 commits / 237.46 KB + clean archive `dir` 1.23 MB, 0 leaks), LF-only `scripts/ci/*.sh` & `bash -n scripts/ci/image.sh`, and Alpine `Dockerfile` build (`python:3.13-alpine`, image `sha256:cf959665d275ec548960a0f56a89423a36d797eb12ff6e79dcea217dfd4684ee`) + PG17 `migrate --noinput` + web check + `zoneinfo` check (`zoneinfo OK: 598 timezones`) + worker check + negative `E003` check + Trivy `0.77.0` scan (0 vulnerabilities across Alpine 3.24.4 and 11 Python packages). Hosted GitHub Actions `PR baseline` runs upon opening PR.
 
 ## Acceptance criteria
 
@@ -271,9 +271,9 @@
 | Authorization, security, and secret hygiene: anonymous (`302 /login/`), non-owner (`403`), CSRF (`403`), wrong method (`405`), unknown `link_id` (`404`), invalid day/TZ (`200` form error), `Cache-Control: no-store`, zero `MegaCredential.ciphertext` SQL queries, web/worker key separation (`E001`–`E006`), and secret-canary non-leakage across HTML, URLs, DB rows, logs, browser storage, and CI artifacts. | `tests/test_activity_schedule_views.py`, `tests/test_activity_schedule_services.py`, `tests/browser/test_activity_schedule_journey.py`, `scripts/ci/secrets.sh`. |
 | All preserved F-01/F-02/F-03/scaffold/Chromium tests pass alongside F-06 suites, `ruff`, `mypy`, Django deploy checks, PostgreSQL 17 migrations, `pip-audit`, Gitleaks, and Alpine `Dockerfile` build/migration/`zoneinfo`/Trivy checks. | Full local & hosted PR CI run (`scripts/ci/{qa,secrets,image}.sh` + `pip-audit`). |
 
-- [ ] All F-06 acceptance criteria above are verified on disposable PostgreSQL 17 and green hosted `PR baseline`.
-- [ ] All preserved F-01, F-02, F-03, scaffold, and Chromium tests continue to pass (with only the two documented F-03 "until F-06" copy assertions updated).
-- [ ] Live MEGA access and live scheduling remain disabled and Phase 4 gates (V-01 through V-03) remain explicitly open.
+- [ ] All F-06 acceptance criteria above are verified on disposable PostgreSQL 17 and green hosted `PR baseline` (verified locally on disposable PostgreSQL 17; hosted GitHub Actions `PR baseline` pending PR open & merge).
+- [x] All preserved F-01, F-02, F-03, scaffold, and Chromium tests continue to pass (with only the two documented F-03 "until F-06" copy assertions updated).
+- [x] Live MEGA access and live scheduling remain disabled and Phase 4 gates (V-01 through V-03) remain explicitly open.
 
 ## Progress log
 
@@ -281,3 +281,4 @@
 | --- | --- | --- | --- |
 | 2026-12-07 | Plan drafted | Created F-06 implementation plan, marked merged F-03 plan **Done** (`d491575`, PR #5), and linked F-06 from Phase 5 in [ROADMAP.md](../ROADMAP.md). Confirmed `main` is clean and synced with `origin/main` at `d491575`. | Owner review of F-06 plan and open decisions before implementing on a feature branch. |
 | 2026-12-07 | Decisions confirmed & branch created | Owner approved F-06 plan, all 4 technical decisions, and `subagent-driven-development`. Branched `feat/monthly-schedule` from `main` (`d491575`). | Implement Tasks 1–4 against disposable PostgreSQL 17. |
+| 2026-12-07 | Tasks 1–4 implemented & verified locally | Implemented `megalogin.activity` app, `tzdata`, `E004` scheduling guard, and calendar/DST engine (`5343842`); `Schedule` model, PG17 migration `0001_initial`, atomic services, and F-02/F-03 lifecycle integration (`72fc03c`); owner schedule routes, preview-before-confirm UI, and `/dashboard/` integration (`f3407f3`); and Chromium schedule journey, Alpine `zoneinfo` CI check, and `README.md` docs (`8757979`). All 416 tests (including all 5 Playwright Chromium suites), `ruff`, `mypy`, `check --deploy`, isolated worker + `E003`/`E004` checks, PG17 migrations/rollback, `pip-audit`, Gitleaks, and Alpine `Dockerfile` build/PG17/`zoneinfo`/Trivy passed locally. | Push `feat/monthly-schedule`, open PR, confirm hosted GitHub Actions `PR baseline` is green, merge to `main`, and mark plan **Done**. |
