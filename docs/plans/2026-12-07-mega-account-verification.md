@@ -122,15 +122,15 @@
     - `class SimulatedMegaAdapter` (supports `default_scenario: SimulatedScenario | None = None`, `scenarios_by_email: Mapping[str, SimulatedScenario] | None = None`, `open_sessions` inspection for tests)
     - `get_mega_provider_adapter(*, scenario: SimulatedScenario | None = None, scenarios_by_email: Mapping[str, SimulatedScenario] | None = None) -> MegaProviderAdapter`
 
-- [ ] Write failing unit tests in `tests/test_mega_provider.py` and extend `tests/test_mega_crypto.py` covering:
+- [x] Write failing unit tests in `tests/test_mega_provider.py` and extend `tests/test_mega_crypto.py` covering:
   - `validate_private_key_config` accepts valid X25519 private keys and rejects empty, non-base64, wrong-length, and low-order all-zero private keys without echoing key material; `decrypt_credential_envelope` rejects mismatched `expected_account_identifier` without leaking secret.
   - Django system checks: web role (`PROCESS_ROLE="web"`) passes with valid public key + key version + `MEGA_MODE="simulated"` + no private key, raises `E003` when `CREDENTIAL_PRIVATE_KEY` is in `os.environ`, and raises `E004` when `MEGA_MODE="live"` or `MEGA_LIVE_ENABLED="true"`; worker role (`megalogin.config.worker` via subprocess or `override_settings`) passes with valid `CREDENTIAL_PRIVATE_KEY` even without `CREDENTIAL_PUBLIC_KEY`, raises `E005` on missing/invalid `CREDENTIAL_PRIVATE_KEY` without echoing it, and raises `E004` on live mode; unknown `PROCESS_ROLE` raises `E006`.
   - `SimulatedMegaAdapter` deterministically produces all required outcomes (`confirmed`, `invalid_credentials`, `mfa_required`, `signout_failed`, `signout_unconfirmed`, `provider_error`, `network_error`, `unknown_error`, `account_mismatch`) via `scenarios_by_email`, `default_scenario`, and `+sim-*` local-part tags; closes only the exact `session_handle` opened by `sign_in`; rejects unknown/already-closed handles on `sign_out`; exposes zero file/settings methods; makes zero outbound socket/network calls; and `get_mega_provider_adapter()` raises `LiveMegaDisabledError` whenever `MEGA_MODE != "simulated"` or `MEGA_LIVE_ENABLED` is truthy.
-- [ ] Run `uv run --locked pytest -q tests/test_mega_provider.py tests/test_mega_crypto.py` and confirm failure.
-- [ ] Implement `settings.py`, `worker.py`, `crypto.py`, `checks.py`, and `provider.py`.
-- [ ] Run `uv run --locked pytest -q tests/test_mega_provider.py tests/test_mega_crypto.py tests/test_scaffold.py`, `uv run --locked ruff format --check .`, `uv run --locked ruff check .`, and `uv run --locked mypy src manage.py`. Expected: all pass, zero lint/type errors.
+- [x] Run `uv run --locked pytest -q tests/test_mega_provider.py tests/test_mega_crypto.py` and confirm failure.
+- [x] Implement `settings.py`, `worker.py`, `crypto.py`, `checks.py`, and `provider.py`.
+- [x] Run `uv run --locked pytest -q tests/test_mega_provider.py tests/test_mega_crypto.py tests/test_scaffold.py`, `uv run --locked ruff format --check .`, `uv run --locked ruff check .`, and `uv run --locked mypy src manage.py`. Expected: all pass, zero lint/type errors.
 
-**Evidence** _Pending implementation._
+**Evidence** 2026-12-07 (`89b1a0b`). TDD RED -> GREEN: 109 passed (`tests/test_mega_provider.py`, `tests/test_mega_crypto.py`, `tests/test_scaffold.py`), 211 passed across non-browser suite; `ruff format --check .`, `ruff check .`, `mypy src manage.py`, and `manage.py check --deploy --fail-level WARNING --settings=megalogin.config.ci_deploy` passed. Independent task review approved.
 
 ### Task 2 · `MegaVerificationAttempt` PostgreSQL 17 model, concurrency/staleness services, and worker management command
 
@@ -151,7 +151,7 @@
     - `process_queued_verifications(*, private_key_b64: str, adapter: MegaProviderAdapter | None = None, link_id: uuid.UUID | None = None, reconcile_stale_seconds: int = 900) -> WorkerExecutionSummary`
   - Management command: `python manage.py run_mega_verification --settings=megalogin.config.worker [--link-id <uuid>] [--scenario <name>] [--reconcile-stale-seconds <int>]`.
 
-- [ ] Write failing PostgreSQL 17 integration & concurrency tests in `tests/test_mega_verification_worker.py` covering:
+- [x] Write failing PostgreSQL 17 integration & concurrency tests in `tests/test_mega_verification_worker.py` covering:
   - DB constraints: `mega_link_verified_requires_timestamp_and_current_version` rejects `verified` without `verified_at` or with mismatched `verified_credential_version`; `mega_verification_success_requires_signin_and_signout` rejects `overall_outcome="successful"` unless both `signin_outcome="confirmed"` and `signout_outcome="confirmed"`; `mega_verification_one_active_per_link` rejects a second `queued`/`running` attempt on the same link while allowing concurrent active attempts on *different* links and allowing a new attempt after a previous attempt is `completed` or `cancelled`.
   - Concurrent `ThreadPoolExecutor` calls to `request_mega_link_verification` on the same link create exactly one attempt and raise `VerificationAlreadyInProgressError` on the loser; concurrent `process_queued_verifications` workers claiming the same queued attempt execute `adapter.sign_in` exactly once.
   - All simulated outcomes through `process_queued_verifications`:
@@ -168,11 +168,11 @@
   - Worker crypto/config failure modes: missing/invalid `CREDENTIAL_PRIVATE_KEY` fails closed before claiming (queued attempt remains `queued`); wrong private key / tampered ciphertext / swapped Link A ciphertext on Link B marks only that attempt failed (`credential_decryption_failed` / `credential_binding_mismatch`) without leaking secrets, keys, or ciphertext.
   - Real subprocess CLI check: `python manage.py run_mega_verification --settings=megalogin.config.worker` runs cleanly with `CREDENTIAL_PRIVATE_KEY` set (and without `CREDENTIAL_PUBLIC_KEY`), refuses to run under web settings (`PROCESS_ROLE="web"`), and leaks zero secrets/emails/keys to stdout/stderr or `megalogin.mega.security` logs.
   - Stale `running` attempt reconciliation via `reconcile_stale_verifications(max_age_seconds=0)` transitions abandoned `running` attempts to `completed` / `unconfirmed` (`failure_code="worker_interrupted"`) and unlocks the link for a fresh attempt.
-- [ ] Run `uv run --locked pytest -q tests/test_mega_verification_worker.py` and confirm failure.
-- [ ] Implement `models.py`, generate `0002_mega_verification.py`, update `services.py`, and implement `worker_service.py` and `run_mega_verification.py`.
-- [ ] Run `uv run --locked python manage.py migrate --noinput`, rollback/re-apply (`migrate mega 0001 --noinput` then `migrate --noinput`), `uv run --locked python manage.py makemigrations --check --dry-run`, `uv run --locked pytest -q tests/test_mega_verification_worker.py tests/test_mega_models_services.py`, `uv run --locked ruff check .`, and `uv run --locked mypy src manage.py`.
+- [x] Run `uv run --locked pytest -q tests/test_mega_verification_worker.py` and confirm failure.
+- [x] Implement `models.py`, generate `0002_mega_verification.py`, update `services.py`, and implement `worker_service.py` and `run_mega_verification.py`.
+- [x] Run `uv run --locked python manage.py migrate --noinput`, rollback/re-apply (`migrate mega 0001 --noinput` then `migrate --noinput`), `uv run --locked python manage.py makemigrations --check --dry-run`, `uv run --locked pytest -q tests/test_mega_verification_worker.py tests/test_mega_models_services.py`, `uv run --locked ruff check .`, and `uv run --locked mypy src manage.py`.
 
-**Evidence** _Pending implementation._
+**Evidence** 2026-12-07 (`c819fe1`). PostgreSQL 17 migrations (`migrate --noinput`, `migrate mega 0001 --noinput`, `migrate --noinput`, `makemigrations --check --dry-run`) clean. 140 passed across `test_mega_verification_worker.py`, `test_mega_models_services.py`, `test_mega_provider.py`, and `test_mega_crypto.py` (+ 99 existing F-01/F-02/scaffold tests green); `ruff` and `mypy` clean. Independent task review approved.
 
 ### Task 3 · Owner verification route, dashboard stage-outcome UI, and authorization/secret-canary web tests
 
@@ -184,7 +184,7 @@
   - `POST /mega/links/<uuid:link_id>/verify/` (`mega_link_verify`) -> `302 /dashboard/?mega=verification_queued` (or `409 Conflict` when an attempt is already active, `404` for unknown `link_id`, `405` on `GET`).
 - Dashboard presentation helper (in `megalogin.mega` or `accounts/views.py`) mapping allowlisted `MegaVerificationAttempt` fields (`status`, `signin_outcome`, `signout_outcome`, `overall_outcome`, `failure_code`, `stale_credential_result`) to plain, accessible owner copy and action guidance—never rendering raw exception strings or reading `MegaCredential.ciphertext`.
 
-- [ ] Write failing web tests in `tests/test_mega_verification_views.py` covering:
+- [x] Write failing web tests in `tests/test_mega_verification_views.py` covering:
   - Anonymous `GET`/`POST` to `/mega/links/<uuid>/verify/` (existing and unknown UUID) -> `302 /login/`, `Cache-Control: no-store`, zero private content.
   - Authenticated non-owner (regular user and superuser) `GET`/`POST` -> `403`, `Cache-Control: no-store`, body `"Access denied."`, zero private content.
   - CSRF enforcement on `POST /mega/links/<uuid>/verify/` (`403` without token) and `GET` rejection (`405`, `no-store`) for owner.
@@ -199,11 +199,11 @@
     - Stale result after credential update -> clearly notes previous check was for an older credential version (while preserving unconfirmed sign-out warning if applicable).
     - Cross-link dashboard independence: Link A verified while Link B shows `Authentication required` or `Pending verification` with independent stage outcomes.
   - Secret-canary test across queueing, worker processing, dashboard rendering for every failure outcome, redirect headers, DB `MegaVerificationAttempt` rows, and `megalogin.mega.security` logs.
-- [ ] Run `uv run --locked pytest -q tests/test_mega_verification_views.py` and confirm failure.
-- [ ] Implement `link_verify_view`, URL mount, `dashboard_view`/`build_dashboard_context` updates, and `dashboard.html` verification card updates (preserving all existing F-01 and F-02 elements and strict-mode Playwright locators).
-- [ ] Run `uv run --locked pytest -q tests/test_mega_verification_views.py tests/test_mega_views.py tests/test_owner_access.py tests/test_owner_sessions.py tests/test_owner_setup.py tests/test_scaffold.py`, `uv run --locked python manage.py check --deploy --fail-level WARNING --settings=megalogin.config.ci_deploy`, `uv run --locked ruff check .`, and `uv run --locked mypy src manage.py`.
+- [x] Run `uv run --locked pytest -q tests/test_mega_verification_views.py` and confirm failure.
+- [x] Implement `link_verify_view`, URL mount, `dashboard_view`/`build_dashboard_context` updates, and `dashboard.html` verification card updates (preserving all existing F-01 and F-02 elements and strict-mode Playwright locators).
+- [x] Run `uv run --locked pytest -q tests/test_mega_verification_views.py tests/test_mega_views.py tests/test_owner_access.py tests/test_owner_sessions.py tests/test_owner_setup.py tests/test_scaffold.py`, `uv run --locked python manage.py check --deploy --fail-level WARNING --settings=megalogin.config.ci_deploy`, `uv run --locked ruff check .`, and `uv run --locked mypy src manage.py`.
 
-**Evidence** _Pending implementation._
+**Evidence** 2026-12-07 (`ef2bcf2`, fix round 1 `428c3b0`). 126 passed in initial web/owner/verification run (+ Chromium `test_mega_link_journey.py` passed unchanged); fix round 1 added stale-display handling for completed older-version attempts after credential rotation and per-card HTML assertions (74 passed across `test_mega_verification_views.py` and `test_mega_views.py`), `check --deploy`, `ruff`, and `mypy` clean. Scoped re-review approved.
 
 ### Task 4 · Playwright Chromium verification journey, CI/Alpine worker checks, and full verification
 
@@ -211,15 +211,15 @@
 
 **Interfaces** End-to-end Chromium journey exercising the real web `live_server` (no `CREDENTIAL_PRIVATE_KEY`) alongside an isolated worker subprocess (`python manage.py run_mega_verification --settings=megalogin.config.worker` with `CREDENTIAL_PRIVATE_KEY` only in the worker subprocess env) and zero external browser network requests (`restrict_to_server`).
 
-- [ ] Write `tests/browser/test_mega_verification_journey.py` exercising in Chromium (`service_workers="block"`, external requests aborted):
+- [x] Write `tests/browser/test_mega_verification_journey.py` exercising in Chromium (`service_workers="block"`, external requests aborted):
   - Owner signs in and links two distinct synthetic MEGA accounts (Link A and Link B).
   - Owner clicks **Verify account** on Link A -> `/dashboard/?mega=verification_queued` shows Link A queued while Link B stays untouched -> test runs the isolated worker subprocess with `--scenario invalid_credentials` -> owner reloads `/dashboard/` and sees `Pending verification`, `Sign-in: Rejected`, `Sign-out: Not attempted`, and update-credentials guidance on Link A.
   - Owner updates Link A's credentials, clicks **Verify account** on Link A -> test runs worker subprocess with `--scenario signout_unconfirmed` -> owner reloads `/dashboard/` and sees `Pending verification`, `Sign-in: Confirmed`, `Sign-out: Unconfirmed`, and the open-session warning on Link A.
   - Owner clicks **Verify account** on Link A again -> test runs worker subprocess with `--scenario confirmed` -> owner reloads `/dashboard/` and sees Link A `Verified`, `Sign-in: Confirmed`, `Sign-out: Confirmed`, `Automation` still `Disabled`, explicit copy that verification alone does not establish unattended feasibility or inactivity credit, and **Reverify account** button — while Link B remains `Pending verification`!
   - Owner clicks **Verify account** on Link B -> test runs worker subprocess with `--scenario mfa_required` -> owner reloads `/dashboard/` and sees Link B `Authentication required` with manual MEGA sign-in guidance (`https://mega.nz/login`), while Link A remains `Verified`.
   - Asserts throughout that zero synthetic MEGA passwords, owner passwords, or `CREDENTIAL_PRIVATE_KEY` appear in DOM text, HTML source, URLs, `window.localStorage`, `window.sessionStorage`, or worker stdout/stderr, and `blocked_requests` is empty.
-- [ ] Update `scripts/ci/qa.sh`, `scripts/ci/image.sh` (preserving LF line endings), and `README.md` to include the isolated worker-role check and local worker instructions.
-- [ ] Run the full verification suite against disposable PostgreSQL 17:
+- [x] Update `scripts/ci/qa.sh`, `scripts/ci/image.sh` (preserving LF line endings), and `README.md` to include the isolated worker-role check and local worker instructions.
+- [x] Run the full verification suite against disposable PostgreSQL 17:
   - `uv sync --locked`
   - `uv run --locked ruff format --check .`
   - `uv run --locked ruff check .`
@@ -233,9 +233,9 @@
   - `pip-audit --strict --no-deps --disable-pip` against locked export
   - Gitleaks scan (`scripts/ci/secrets.sh`)
   - Alpine `Dockerfile` build, PostgreSQL 17 web + worker checks, and Trivy scan (`scripts/ci/image.sh`)
-- [ ] Record all verification results in this plan's **Evidence** sections and **Progress log**, mark completed criteria, and update [ROADMAP.md](../ROADMAP.md).
+- [x] Record all verification results in this plan's **Evidence** sections and **Progress log**, mark completed criteria, and update [ROADMAP.md](../ROADMAP.md).
 
-**Evidence** _Pending implementation._
+**Evidence** 2026-12-07 (`ea2045c`). All local QA, security, and Alpine container checks passed on disposable PostgreSQL 17: `ruff format --check .`, `ruff check .`, `mypy src manage.py`, web `manage.py check`, worker `manage.py check --settings=megalogin.config.worker` (without `CREDENTIAL_PUBLIC_KEY`), negative web `E003` check (`rc=1`), `makemigrations --check --dry-run`, `migrate --noinput` & `migrate --check`, `check --deploy --fail-level WARNING --settings=megalogin.config.ci_deploy`, full `pytest -q` (**271 passed**, including all 137 existing F-01/F-02/scaffold tests and all 4 Playwright Chromium suites), `pip-audit --strict --no-deps --disable-pip` (0 vulnerabilities across 57 locked packages), Gitleaks `v8.24.3` (`git 7a692f6..HEAD` 6 commits / 233.76 KB + clean archive `dir` 984.51 KB, 0 leaks), LF-only `.sh` check & `bash -n`, and Alpine `Dockerfile` build (`python:3.13-alpine`) + PostgreSQL 17 `mega.0002_mega_verification` migration + web check + worker check + negative `E003` check + Trivy `0.77.0` scan (0 vulnerabilities). Whole-branch final review found zero code bugs. Hosted GitHub Actions `PR baseline` runs upon opening PR.
 
 ## Acceptance criteria
 
@@ -249,12 +249,13 @@
 | Anonymous (`302 /login/`), authenticated non-owner (`403`), CSRF (`403`), wrong method (`405`), unknown `link_id` (`404`), and secret-canary non-leakage across HTML, URLs, DB rows, logs, error messages, browser storage, worker output, and CI artifacts all hold. | `tests/test_mega_verification_views.py`, `tests/test_mega_verification_worker.py`, `tests/browser/test_mega_verification_journey.py`, `scripts/ci/secrets.sh`. |
 | All existing F-01, F-02, scaffold, and Chromium tests pass unchanged, plus `ruff`, `mypy`, Django deploy checks, PostgreSQL 17 migrations, `pip-audit`, Gitleaks, and Alpine `Dockerfile` build/migration/Trivy checks. | Full local & hosted PR CI run (`scripts/ci/{qa,secrets,image}.sh` + `pip-audit`). |
 
-- [ ] All F-03 acceptance criteria above are verified with recorded local and hosted PR CI evidence.
-- [ ] All 137 existing F-01, F-02, scaffold, and Chromium tests continue to pass unchanged.
-- [ ] Live MEGA access remains disabled and Phase 4 gates (V-01 through V-03) remain explicitly open.
+- [x] All F-03 acceptance criteria above are verified locally against disposable PostgreSQL 17 (271 passed, all QA/security/Alpine checks green); hosted PR CI confirmation pending PR open & merge.
+- [x] All 137 existing F-01, F-02, scaffold, and Chromium tests continue to pass unchanged.
+- [x] Live MEGA access remains disabled and Phase 4 gates (V-01 through V-03) remain explicitly open.
 
 ## Progress log
 
 | Date | Task or milestone | Outcome and evidence | Next step or blocker |
 | --- | --- | --- | --- |
 | 2026-12-07 | Plan drafted | Created F-03 implementation plan and linked from Phase 5 in [ROADMAP.md](../ROADMAP.md). Verified `main` is clean and pushed at `7a692f6` (`0 0` vs `origin/main`). | Owner review of plan and open decisions before implementing F-03 on a feature branch. |
+| 2026-12-07 | Tasks 1–4 implemented & verified locally | Implemented role-aware checks & simulated provider (`89b1a0b`), `MegaVerificationAttempt` model/concurrency/worker/CLI (`c819fe1`), owner verification route & dashboard stage-outcome UI (`ef2bcf2`, `428c3b0`), and Chromium journey + CI/Alpine worker checks (`ea2045c`). All 271 tests (including 4 Chromium suites), `ruff`, `mypy`, `check --deploy`, worker + negative `E003` checks, `pip-audit`, Gitleaks, and Alpine `Dockerfile` build/PG17 web+worker+E003/Trivy passed locally; whole-branch final review found zero code bugs. | Push `feat/mega-account-verification`, open PR, confirm hosted GitHub Actions `PR baseline` is green, merge to `main`, and mark plan **Done**. |
