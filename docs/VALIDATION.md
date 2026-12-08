@@ -1,12 +1,12 @@
 # MegaLogin validation
 
-Last reviewed on **5 December 2026**. This file records evidence and release gates for the one-account personal scope in [PILLAR.md](PILLAR.md), [FEATURES.md](FEATURES.md), and [TECH.md](TECH.md). Track phase progress in [ROADMAP.md](ROADMAP.md).
+Last reviewed on **7 December 2026**. This file records evidence and release gates for the one-account personal scope in [PILLAR.md](PILLAR.md), [FEATURES.md](FEATURES.md), and [TECH.md](TECH.md). Track phase progress in [ROADMAP.md](ROADMAP.md).
 
 | Check | Current status | Evidence still needed |
 | --- | --- | --- |
 | V-01 · Scheduling while idle | Provider capability documented | A scheduled cloud dry run with the website idle, followed by persistence, duplicate-trigger, and missed-run checks. |
 | V-02 · Zero-subscription hosting | Published allowances and preliminary estimate checked | Verify the selected region and all billable services, obtain the owner's acceptance of any overage exposure, and measure trial usage. |
-| V-03 · MEGA permission and inactivity credit | Waiting for provider confirmation | Written confirmation for the exact unattended sign-in and immediate sign-out flow and how its activity credit can be verified. |
+| V-03 · MEGA permission and inactivity credit | Waived by owner (unverified) | No written confirmation received from MEGA Support. On 7 December 2026 the owner explicitly waived this gate for their own personal account, accepting account-ban and unconfirmed-inactivity-credit risk. Record MEGA's answer here if a response arrives later. |
 
 The initial review used public provider documentation and checked the estimates below. No cloud resources were provisioned, no MEGA account was accessed, and no support request was sent.
 
@@ -48,10 +48,13 @@ The initial review used public provider documentation and checked the estimates 
 
 > I own a free MEGA account and am evaluating a private tool that would use MEGA's official SDK from a cloud job at most once a month. It would authenticate to my account, verify sign-in, and immediately end only the session it just opened. It would avoid listing, reading, or changing any files or account settings. Does MEGA allow this unattended use? Would this exact sign-in and immediate sign-out count toward the free account's inactivity requirement? How can I verify that MEGA recorded qualifying activity without accessing files? Please also let me know whether this private use requires developer registration or approval, and whether a supported authorization method can preserve existing MFA without storing my MEGA password or disabling MFA.
 
-**Pass evidence.** Record the date and a redacted copy or reference to the provider's written answer. Confirm permission, whether this exact flow counts, and how to verify activity and session closure using the approved method. A successful SDK login, local logout, or session-history entry alone is insufficient. Keep live MEGA access disabled until the applicable permissions are confirmed. If the unattended design is rejected or remains unconfirmed, use the recurring reminder and sign in directly through MEGA.
+**Pass evidence.** Record the date and a redacted copy or reference to the provider's written answer. Confirm permission, whether this exact flow counts, and how to verify activity and session closure using the approved method. A successful SDK login, local logout, or session-history entry alone is insufficient.
+
+**Owner waiver (7 December 2026).** No written reply was received from MEGA Support. The project owner explicitly waived V-03 for their own personal account on 7 December 2026, accepting the risk of MEGA Terms enforcement (including account suspension/ban) and the fact that inactivity credit remains unverified. Phase 5 development and automated tests remain strictly simulated (`MEGA_MODE=simulated`); Phase 6 live integration may proceed under this recorded waiver only for the owner's own account, while continuing to surface that inactivity credit is unverified and keeping a separate backup and manual sign-in reminder. If MEGA Support responds later, record the answer here and re-evaluate compliance immediately.
 
 ## Evidence log
 
 | Date | Work completed | Outcome |
 | --- | --- | --- |
 | 5 December 2026 | Checked provider documentation and calculated the initial worker and database workload. Reviewed MEGA's public inactivity and access documentation. | Scheduling has a documented path. The estimated core usage fits published allowances under the stated assumptions. The dry run, actual cost, and MEGA confirmation remain open. |
+| 7 December 2026 | Owner reviewed V-03 risks (potential Terms enforcement / account ban and unconfirmed inactivity credit) after receiving no reply from MEGA Support. | Owner explicitly waived V-03 for personal single-owner use (recorded as **Waived by owner (unverified)** — not completed/verified). Phase 5 stays simulated; V-01 and V-02 remain open before cloud provisioning. |

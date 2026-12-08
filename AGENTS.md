@@ -11,7 +11,7 @@ MegaLogin is a private project for protecting the owner's MEGA account activity.
 
 ## Project boundaries
 
-- Use simulated MEGA and synthetic data for development and automated tests. Keep live MEGA access disabled while its permission check is open. Enable scheduled authentication only after MEGA confirms that the exact sign-in and immediate sign-out count as activity.
+- Use simulated MEGA and synthetic data for development and automated tests. Keep live MEGA access disabled throughout Phase 5. On 7 December 2026 the owner explicitly waived the V-03 MEGA Support confirmation gate for personal single-owner use (accepting Terms/ban and unconfirmed-inactivity-credit risk; recorded in `docs/VALIDATION.md` and `docs/PILLAR.md`); Phase 6 live integration may proceed under that waiver while still stating clearly that inactivity credit is unverified and updating immediately if MEGA replies.
 - Limit MEGA access to authenticating the intended account and closing the session MegaLogin opened. Leave stored files, account settings, and other sessions alone.
 - Keep credentials, session identifiers, and private keys out of source control, logs, test data, and client-side storage. Use placeholders in shared configuration examples.
 - Confirm the owner's accepted billing exposure before provisioning a billing-enabled cloud dry run or production service. Free-tier estimates and budget alerts do not guarantee a zero bill.
