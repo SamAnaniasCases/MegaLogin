@@ -3,6 +3,7 @@ from __future__ import annotations
 import logging
 import re
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import timedelta
 from typing import TypedDict
@@ -63,11 +64,14 @@ class _ClaimedAttempt:
 
 
 @dataclass(frozen=True)
-class _ExecutionResult:
+class AuthCycleResult:
+    """Outcome of a transaction-free credential decryption, sign-in, and sign-out cycle."""
+
     signin_outcome: str
     signout_outcome: str
     overall_outcome: str
     failure_code: str
+    cancelled: bool = False
 
 
 def _sanitize_failure_code(raw_code: str, *, default: str) -> str:
@@ -254,32 +258,39 @@ def _claim_next_queued_attempt(
             return None
 
 
-def _execute_verification(
-    claimed: _ClaimedAttempt,
+def run_credential_auth_cycle(
     *,
+    ciphertext: bytes,
     private_key_b64: str,
+    expected_owner_id: int,
+    expected_link_id: uuid.UUID,
+    expected_credential_version: int,
+    expected_key_version: str,
+    expected_account_identifier: str,
     adapter: MegaProviderAdapter,
-) -> _ExecutionResult:
+    pre_signin_check: Callable[[], str | None] | None = None,
+) -> AuthCycleResult:
+    """Decrypt credentials, optionally revalidate, and run sign-in/sign-out outside DB transactions."""
     decrypted: DecryptedCredentialEnvelope | None = None
     try:
         decrypted = decrypt_credential_envelope(
-            claimed.ciphertext,
+            ciphertext,
             private_key_b64=private_key_b64,
-            expected_owner_id=claimed.owner_id,
-            expected_link_id=str(claimed.link_id),
-            expected_credential_version=claimed.credential_version,
-            expected_key_version=claimed.key_version,
-            expected_account_identifier=claimed.normalized_identifier,
+            expected_owner_id=expected_owner_id,
+            expected_link_id=str(expected_link_id),
+            expected_credential_version=expected_credential_version,
+            expected_key_version=expected_key_version,
+            expected_account_identifier=expected_account_identifier,
         )
     except CryptoError:
-        return _ExecutionResult(
+        return AuthCycleResult(
             signin_outcome=MegaVerificationAttempt.SIGNIN_NOT_ATTEMPTED,
             signout_outcome=MegaVerificationAttempt.SIGNOUT_NOT_ATTEMPTED,
             overall_outcome=MegaVerificationAttempt.OUTCOME_FAILED,
             failure_code="credential_decryption_failed",
         )
     except CredentialEnvelopeBindingError:
-        return _ExecutionResult(
+        return AuthCycleResult(
             signin_outcome=MegaVerificationAttempt.SIGNIN_NOT_ATTEMPTED,
             signout_outcome=MegaVerificationAttempt.SIGNOUT_NOT_ATTEMPTED,
             overall_outcome=MegaVerificationAttempt.OUTCOME_FAILED,
@@ -292,17 +303,30 @@ def _execute_verification(
 
     sign_in_result: SignInResult | None = None
     try:
-        sign_in_result = adapter.sign_in(
-            account_identifier=account_identifier,
-            secret=secret,
-        )
-    except Exception:
-        return _ExecutionResult(
-            signin_outcome=MegaVerificationAttempt.SIGNIN_UNKNOWN,
-            signout_outcome=MegaVerificationAttempt.SIGNOUT_NOT_ATTEMPTED,
-            overall_outcome=MegaVerificationAttempt.OUTCOME_UNCONFIRMED,
-            failure_code="unknown_error",
-        )
+        if pre_signin_check is not None:
+            cancel_reason = pre_signin_check()
+            if cancel_reason:
+                return AuthCycleResult(
+                    signin_outcome=MegaVerificationAttempt.SIGNIN_NOT_ATTEMPTED,
+                    signout_outcome=MegaVerificationAttempt.SIGNOUT_NOT_ATTEMPTED,
+                    overall_outcome=MegaVerificationAttempt.OUTCOME_CANCELLED,
+                    failure_code=_sanitize_failure_code(
+                        cancel_reason, default="cancelled"
+                    ),
+                    cancelled=True,
+                )
+        try:
+            sign_in_result = adapter.sign_in(
+                account_identifier=account_identifier,
+                secret=secret,
+            )
+        except Exception:
+            return AuthCycleResult(
+                signin_outcome=MegaVerificationAttempt.SIGNIN_UNKNOWN,
+                signout_outcome=MegaVerificationAttempt.SIGNOUT_NOT_ATTEMPTED,
+                overall_outcome=MegaVerificationAttempt.OUTCOME_UNCONFIRMED,
+                failure_code="unknown_error",
+            )
     finally:
         secret = ""
         account_identifier = ""
@@ -328,33 +352,34 @@ def _execute_verification(
     else:
         signout_outcome = MegaVerificationAttempt.SIGNOUT_UNCONFIRMED
 
+    expected_normalized = expected_account_identifier.strip().casefold()
     if sign_in_result.outcome == SignInOutcome.CONFIRMED:
         signin_outcome = MegaVerificationAttempt.SIGNIN_CONFIRMED
         returned_identifier = (
             (sign_in_result.account_identifier or "").strip().casefold()
         )
-        if returned_identifier != claimed.normalized_identifier:
-            return _ExecutionResult(
+        if returned_identifier != expected_normalized:
+            return AuthCycleResult(
                 signin_outcome=signin_outcome,
                 signout_outcome=signout_outcome,
                 overall_outcome=MegaVerificationAttempt.OUTCOME_FAILED,
                 failure_code="account_mismatch",
             )
         if signout_outcome == MegaVerificationAttempt.SIGNOUT_CONFIRMED:
-            return _ExecutionResult(
+            return AuthCycleResult(
                 signin_outcome=signin_outcome,
                 signout_outcome=signout_outcome,
                 overall_outcome=MegaVerificationAttempt.OUTCOME_SUCCESSFUL,
                 failure_code="",
             )
         if signout_outcome == MegaVerificationAttempt.SIGNOUT_FAILED:
-            return _ExecutionResult(
+            return AuthCycleResult(
                 signin_outcome=signin_outcome,
                 signout_outcome=signout_outcome,
                 overall_outcome=MegaVerificationAttempt.OUTCOME_PARTIAL,
                 failure_code="signout_failed",
             )
-        return _ExecutionResult(
+        return AuthCycleResult(
             signin_outcome=signin_outcome,
             signout_outcome=signout_outcome,
             overall_outcome=MegaVerificationAttempt.OUTCOME_UNCONFIRMED,
@@ -362,7 +387,7 @@ def _execute_verification(
         )
 
     if sign_in_result.outcome == SignInOutcome.REJECTED:
-        return _ExecutionResult(
+        return AuthCycleResult(
             signin_outcome=MegaVerificationAttempt.SIGNIN_REJECTED,
             signout_outcome=signout_outcome,
             overall_outcome=MegaVerificationAttempt.OUTCOME_FAILED,
@@ -370,7 +395,7 @@ def _execute_verification(
         )
 
     if sign_in_result.outcome == SignInOutcome.AUTHENTICATION_REQUIRED:
-        return _ExecutionResult(
+        return AuthCycleResult(
             signin_outcome=MegaVerificationAttempt.SIGNIN_AUTH_REQUIRED,
             signout_outcome=signout_outcome,
             overall_outcome=MegaVerificationAttempt.OUTCOME_FAILED,
@@ -378,7 +403,7 @@ def _execute_verification(
         )
 
     if sign_in_result.outcome == SignInOutcome.ERROR:
-        return _ExecutionResult(
+        return AuthCycleResult(
             signin_outcome=MegaVerificationAttempt.SIGNIN_ERROR,
             signout_outcome=signout_outcome,
             overall_outcome=MegaVerificationAttempt.OUTCOME_FAILED,
@@ -387,7 +412,7 @@ def _execute_verification(
             ),
         )
 
-    return _ExecutionResult(
+    return AuthCycleResult(
         signin_outcome=MegaVerificationAttempt.SIGNIN_UNKNOWN,
         signout_outcome=signout_outcome,
         overall_outcome=MegaVerificationAttempt.OUTCOME_UNCONFIRMED,
@@ -397,9 +422,27 @@ def _execute_verification(
     )
 
 
+def _execute_verification(
+    claimed: _ClaimedAttempt,
+    *,
+    private_key_b64: str,
+    adapter: MegaProviderAdapter,
+) -> AuthCycleResult:
+    return run_credential_auth_cycle(
+        ciphertext=claimed.ciphertext,
+        private_key_b64=private_key_b64,
+        expected_owner_id=claimed.owner_id,
+        expected_link_id=claimed.link_id,
+        expected_credential_version=claimed.credential_version,
+        expected_key_version=claimed.key_version,
+        expected_account_identifier=claimed.normalized_identifier,
+        adapter=adapter,
+    )
+
+
 def _persist_verification_result(
     claimed: _ClaimedAttempt,
-    result: _ExecutionResult,
+    result: AuthCycleResult,
 ) -> dict[str, str] | None:
     now = timezone.now()
     link_removed = False
