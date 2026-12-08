@@ -28,7 +28,8 @@ from megalogin.accounts.throttling import (
     is_login_throttled,
     record_login_failure,
 )
-from megalogin.activity.models import Schedule
+from megalogin.activity.models import Execution, Schedule
+from megalogin.activity.services import latest_scheduled_executions_by_link_id
 from megalogin.mega.models import MegaLink, MegaVerificationAttempt
 from megalogin.mega.services import list_owner_mega_links_for_dashboard
 
@@ -54,6 +55,126 @@ _OPEN_SESSION_WARNING_MESSAGE = (
     "Verification stays blocked until both sign-in and session closure are confirmed."
 )
 _STALE_CREDENTIAL_NOTICE = "This result was for an older credential version and did not verify the current credentials."
+_EXEC_OPEN_SESSION_WARNING_MESSAGE = (
+    "A MEGA session may still be open because immediate session closure was not confirmed. "
+    "Review your active sessions in MEGA directly before re-enabling scheduled runs."
+)
+_EXEC_STALE_CREDENTIAL_NOTICE = (
+    "This scheduled run result was for an older credential version and does not cover "
+    "the current credentials."
+)
+_AUTOMATION_PAUSED_SUFFIX = (
+    "Simulated scheduling is paused (MEGA_MODE=simulated); "
+    "live MEGA execution remains off in Phase 5."
+)
+_PAUSE_REASONS_BY_CODE: dict[str, str] = {
+    "worker_interrupted": (
+        "Paused because the previous scheduled run was interrupted before finishing, "
+        "leaving session state unconfirmed. Review active MEGA sessions directly "
+        "before re-enabling."
+    ),
+    "mfa_required": (
+        "Paused because MEGA requested an additional authentication challenge (MFA). "
+        "Sign in directly through MEGA and reverify the account before re-enabling."
+    ),
+    "signout_failed": (
+        "Paused because immediate sign-out failed after sign-in, so a MEGA session "
+        "may still be open. Review active MEGA sessions directly before re-enabling."
+    ),
+    "signout_unconfirmed": (
+        "Paused because immediate session closure could not be confirmed after "
+        "sign-in, so a MEGA session may still be open. Review active MEGA sessions "
+        "directly before re-enabling."
+    ),
+    "invalid_credentials": (
+        "Paused because MEGA rejected the stored credentials. "
+        "Update credentials and verify the account before re-enabling."
+    ),
+    "account_mismatch": (
+        "Paused because sign-in did not confirm the expected MEGA account identifier. "
+        "Update credentials and verify the account before re-enabling."
+    ),
+    "credential_decryption_failed": (
+        "Paused because stored credentials could not be checked safely. "
+        "Update credentials and verify the account before re-enabling."
+    ),
+    "credential_binding_mismatch": (
+        "Paused because stored credentials could not be checked safely. "
+        "Update credentials and verify the account before re-enabling."
+    ),
+}
+_EXEC_CANCEL_REASONS: dict[str, str] = {
+    "credentials_superseded": (
+        "Previous scheduled run was cancelled before contacting MEGA because "
+        "credentials were updated."
+    ),
+    "schedule_disabled": (
+        "Previous scheduled run was cancelled before contacting MEGA because "
+        "scheduling was paused."
+    ),
+    "verification_required": (
+        "Previous scheduled run was cancelled before contacting MEGA because "
+        "current credentials must be verified first."
+    ),
+    "eligibility_missing": (
+        "Previous scheduled run was cancelled before contacting MEGA because "
+        "account eligibility confirmation was missing."
+    ),
+    "link_removed": (
+        "Previous scheduled run was cancelled before contacting MEGA because "
+        "the link was removed."
+    ),
+    "claim_lost": "Previous scheduled run was cancelled before contacting MEGA.",
+}
+_EXEC_FAILURE_GUIDANCE: dict[str, tuple[str, str, str, bool]] = {
+    "invalid_credentials": (
+        "Credentials rejected",
+        (
+            "MEGA rejected these credentials. Automation was paused; update "
+            "credentials for this account and verify again before re-enabling."
+        ),
+        "danger",
+        False,
+    ),
+    "provider_error": (
+        "Temporary service error",
+        (
+            "MEGA returned a temporary service error before the scheduled run "
+            "completed. The next monthly run date remains scheduled with no "
+            "automatic retry; sign in directly through MEGA if needed."
+        ),
+        "warning",
+        True,
+    ),
+    "network_error": (
+        "Network error",
+        (
+            "A network error interrupted the scheduled run before it completed. "
+            "The next monthly run date remains scheduled with no automatic retry; "
+            "sign in directly through MEGA if needed."
+        ),
+        "warning",
+        True,
+    ),
+    "credential_decryption_failed": (
+        "Credential check failed",
+        (
+            "Stored credentials could not be checked safely. Automation was paused; "
+            "update credentials for this account and verify again before re-enabling."
+        ),
+        "danger",
+        False,
+    ),
+    "credential_binding_mismatch": (
+        "Credential check failed",
+        (
+            "Stored credentials could not be checked safely. Automation was paused; "
+            "update credentials for this account and verify again before re-enabling."
+        ),
+        "danger",
+        False,
+    ),
+}
 _SIGNIN_OUTCOME_LABELS: dict[str, str] = {
     MegaVerificationAttempt.SIGNIN_NOT_ATTEMPTED: "Not attempted",
     MegaVerificationAttempt.SIGNIN_CONFIRMED: "Confirmed",
@@ -93,6 +214,52 @@ class MegaLinkDisplayEntry:
     schedule_summary_label: str
     schedule_detail_text: str
     last_successful_run_text: str
+    automation_guidance_message: str = ""
+    latest_execution: Execution | None = None
+    exec_status_label: str = ""
+    exec_outcome_label: str = ""
+    exec_signin_label: str = ""
+    exec_signout_label: str = ""
+    exec_guidance_message: str = ""
+    exec_alert_level: str = "info"
+    exec_open_session_warning: bool = False
+    exec_open_session_warning_message: str = ""
+    exec_stale_notice: str = ""
+    exec_show_manual_mega_link: bool = False
+    exec_timestamp_text: str = ""
+    exec_period: str = ""
+
+
+@dataclass(frozen=True)
+class _VerificationDisplay:
+    has_active_attempt: bool
+    status_label: str
+    signin_label: str
+    signout_label: str
+    guidance_message: str
+    alert_level: str
+    show_manual_mega_link: bool
+    open_session_warning: bool
+    open_session_warning_message: str
+    stale_notice: str
+    verify_button_label: str
+    attempt_timestamp: datetime | None
+
+
+@dataclass(frozen=True)
+class _ExecutionDisplay:
+    exec_status_label: str
+    exec_outcome_label: str
+    exec_signin_label: str
+    exec_signout_label: str
+    exec_guidance_message: str
+    exec_alert_level: str
+    exec_open_session_warning: bool
+    exec_open_session_warning_message: str
+    exec_stale_notice: str
+    exec_show_manual_mega_link: bool
+    exec_timestamp_text: str
+    exec_period: str
 
 
 def _format_utc_offset(local_dt: datetime) -> str:
@@ -153,7 +320,11 @@ def _build_schedule_display(
             schedule.next_due_at,
             schedule.time_zone,
         )
-        summary_label = "Scheduled (simulated)"
+        summary_label = (
+            "Run in progress (simulated)"
+            if link.automation_state == MegaLink.AUTOMATION_IN_PROGRESS
+            else "Scheduled (simulated)"
+        )
         detail_text = (
             f"Preferred day {schedule.preferred_day} · {schedule.time_zone} · "
             f"Next planned run: {local_due} · {utc_due} · "
@@ -185,25 +356,100 @@ def _build_schedule_display(
     )
 
 
-def build_mega_link_display_entry(
+def _is_stale_credential_result(
+    *,
+    stale_flag: bool,
+    status: str,
+    completed_status: str,
+    credential_version: int,
+    current_credential_version: int,
+) -> bool:
+    return stale_flag or (
+        status == completed_status and credential_version != current_credential_version
+    )
+
+
+def _build_automation_guidance_message(
+    link: MegaLink,
+    latest_execution: Execution | None,
+) -> str:
+    """Return owner guidance aligned to the link's automation and pause state."""
+    state = link.automation_state
+    if state == MegaLink.AUTOMATION_IN_PROGRESS:
+        return (
+            "A simulated scheduled MEGA run is currently in progress "
+            "(MEGA_MODE=simulated, zero live MEGA calls). "
+            "Live MEGA execution remains off in Phase 5; for now, sign in to MEGA manually."
+        )
+    if state == MegaLink.AUTOMATION_PAUSED:
+        reason = _resolve_pause_reason(link, latest_execution)
+        return f"{reason} {_AUTOMATION_PAUSED_SUFFIX}"
+    if state == MegaLink.AUTOMATION_SCHEDULED:
+        return (
+            "Simulated monthly scheduling is active (MEGA_MODE=simulated, "
+            "zero live MEGA calls). Live MEGA execution remains off pending "
+            "policy confirmation (V-03); for now, sign in to MEGA manually."
+        )
+    if link.verification_state == MegaLink.VERIFICATION_VERIFIED:
+        return (
+            "Configure and enable a simulated monthly schedule below "
+            "(MEGA_MODE=simulated, zero live MEGA calls). Verification alone does "
+            "not establish unattended feasibility or inactivity credit. Live MEGA "
+            "execution remains off pending policy confirmation (V-03). For now, "
+            "sign in to MEGA manually."
+        )
+    return (
+        "Automation is unavailable until account verification (F-03) and MEGA "
+        "policy confirmation are complete. For now, sign in to MEGA manually."
+    )
+
+
+def _resolve_pause_reason(
+    link: MegaLink,
+    latest_execution: Execution | None,
+) -> str:
+    if latest_execution is not None:
+        code = latest_execution.failure_code
+        signout = latest_execution.signout_outcome
+        if code == "account_mismatch" and signout in (
+            Execution.SIGNOUT_FAILED,
+            Execution.SIGNOUT_UNCONFIRMED,
+        ):
+            return (
+                "Paused because sign-in did not confirm the expected MEGA account "
+                "identifier and session closure was not confirmed. Review active "
+                "MEGA sessions directly, update credentials, and verify the account "
+                "before re-enabling."
+            )
+        if code in _PAUSE_REASONS_BY_CODE:
+            return _PAUSE_REASONS_BY_CODE[code]
+        if latest_execution.signin_outcome == Execution.SIGNIN_AUTH_REQUIRED:
+            return _PAUSE_REASONS_BY_CODE["mfa_required"]
+        if signout == Execution.SIGNOUT_FAILED:
+            return _PAUSE_REASONS_BY_CODE["signout_failed"]
+        if signout == Execution.SIGNOUT_UNCONFIRMED:
+            return _PAUSE_REASONS_BY_CODE["signout_unconfirmed"]
+
+    if link.verification_state == MegaLink.VERIFICATION_AUTH_REQUIRED:
+        return _PAUSE_REASONS_BY_CODE["mfa_required"]
+    if link.verification_state != MegaLink.VERIFICATION_VERIFIED:
+        return (
+            "Paused because credentials require verification. "
+            "Update credentials and verify the account before re-enabling."
+        )
+    return (
+        "Paused after an adverse or unconfirmed scheduled run outcome. "
+        "Review active MEGA sessions directly before re-enabling."
+    )
+
+
+def _build_verification_display(
     link: MegaLink,
     latest_attempt: MegaVerificationAttempt | None,
-    schedule: Schedule | None = None,
-) -> MegaLinkDisplayEntry:
-    (
-        has_schedule,
-        schedule_enabled,
-        can_enable_schedule,
-        schedule_summary_label,
-        schedule_detail_text,
-        last_successful_run_text,
-    ) = _build_schedule_display(link, schedule)
-
+) -> _VerificationDisplay:
     is_verified = link.verification_state == MegaLink.VERIFICATION_VERIFIED
     if latest_attempt is None:
-        return MegaLinkDisplayEntry(
-            link=link,
-            latest_attempt=None,
+        return _VerificationDisplay(
             has_active_attempt=False,
             status_label="",
             signin_label="",
@@ -216,13 +462,6 @@ def build_mega_link_display_entry(
             stale_notice="",
             verify_button_label="Reverify account" if is_verified else "Verify account",
             attempt_timestamp=None,
-            schedule=schedule,
-            has_schedule=has_schedule,
-            schedule_enabled=schedule_enabled,
-            can_enable_schedule=can_enable_schedule,
-            schedule_summary_label=schedule_summary_label,
-            schedule_detail_text=schedule_detail_text,
-            last_successful_run_text=last_successful_run_text,
         )
 
     has_active_attempt = latest_attempt.status in (
@@ -245,9 +484,12 @@ def build_mega_link_display_entry(
         or latest_attempt.claimed_at
         or latest_attempt.requested_at
     )
-    is_stale_result = latest_attempt.stale_credential_result or (
-        latest_attempt.status == MegaVerificationAttempt.STATUS_COMPLETED
-        and latest_attempt.credential_version != link.current_credential_version
+    is_stale_result = _is_stale_credential_result(
+        stale_flag=latest_attempt.stale_credential_result,
+        status=latest_attempt.status,
+        completed_status=MegaVerificationAttempt.STATUS_COMPLETED,
+        credential_version=latest_attempt.credential_version,
+        current_credential_version=link.current_credential_version,
     )
     stale_notice = _STALE_CREDENTIAL_NOTICE if is_stale_result else ""
     open_session_warning = latest_attempt.failure_code in (
@@ -372,9 +614,7 @@ def build_mega_link_display_entry(
         alert_level = "warning"
         show_manual_mega_link = True
 
-    return MegaLinkDisplayEntry(
-        link=link,
-        latest_attempt=latest_attempt,
+    return _VerificationDisplay(
         has_active_attempt=has_active_attempt,
         status_label=status_label,
         signin_label=signin_label,
@@ -387,6 +627,278 @@ def build_mega_link_display_entry(
         stale_notice=stale_notice,
         verify_button_label=verify_button_label,
         attempt_timestamp=attempt_timestamp,
+    )
+
+
+def _classify_execution_outcome(
+    latest_execution: Execution,
+    *,
+    is_stale_result: bool,
+    open_session_warning: bool,
+) -> tuple[str, str, str, str, bool]:
+    """Return (status_label, outcome_label, guidance, alert_level, show_manual_link)."""
+    version = latest_execution.credential_version
+    status = latest_execution.status
+    outcome = latest_execution.overall_outcome
+    failure_code = latest_execution.failure_code
+
+    if status == Execution.STATUS_QUEUED:
+        return (
+            "Scheduled run queued",
+            "Queued",
+            (
+                f"Waiting for the scheduled worker to run for credential version {version} "
+                "(MEGA_MODE=simulated). Live MEGA execution remains off in Phase 5."
+            ),
+            "info",
+            False,
+        )
+    if status == Execution.STATUS_RUNNING:
+        return (
+            "Scheduled run in progress",
+            "In progress",
+            (
+                f"The scheduled worker is running a simulated cycle for credential version "
+                f"{version} (MEGA_MODE=simulated, zero live MEGA calls). "
+                "Live MEGA execution remains off in Phase 5."
+            ),
+            "info",
+            False,
+        )
+    if status == Execution.STATUS_CANCELLED or outcome == Execution.OUTCOME_CANCELLED:
+        return (
+            "Cancelled",
+            "Cancelled",
+            _EXEC_CANCEL_REASONS.get(
+                failure_code,
+                "Previous scheduled run was cancelled before contacting MEGA.",
+            ),
+            "info",
+            False,
+        )
+    if outcome == Execution.OUTCOME_SUCCESSFUL:
+        if is_stale_result:
+            return ("Superseded", "Superseded", "", "info", False)
+        return (
+            "Scheduled run successful",
+            "Successful",
+            (
+                f"Simulated sign-in and immediate sign-out succeeded for credential version "
+                f"{version} (MEGA_MODE=simulated). Live MEGA remains disabled in Phase 5, "
+                "and simulated success does not prove MEGA inactivity credit."
+            ),
+            "success",
+            False,
+        )
+    if outcome == Execution.OUTCOME_MISSED:
+        return (
+            "Missed",
+            "Missed",
+            (
+                "The planned local calendar day elapsed before this scheduled run could "
+                "execute. Next month's scheduled date was kept with no catch-up run. "
+                "Sign in manually through MEGA to maintain account activity."
+            ),
+            "warning",
+            True,
+        )
+    if failure_code == "account_mismatch":
+        if latest_execution.signout_outcome == Execution.SIGNOUT_CONFIRMED:
+            guidance = (
+                "Sign-in did not confirm the expected MEGA account identifier, so the "
+                "scheduled run failed and the opened session was closed. Automation was "
+                "paused; update credentials and verify the account before re-enabling."
+            )
+        else:
+            guidance = (
+                "Sign-in did not confirm the expected MEGA account identifier, so the "
+                "scheduled run failed. Automation was paused; update credentials and "
+                "verify the account before re-enabling."
+            )
+        return (
+            "Account mismatch",
+            "Failed",
+            guidance,
+            "warning" if open_session_warning else "danger",
+            open_session_warning,
+        )
+    if failure_code == "worker_interrupted":
+        return (
+            "Outcome unconfirmed",
+            "Unconfirmed",
+            (
+                "The previous scheduled run was interrupted before finishing, leaving the "
+                "session state uncertain. Automation was paused without automatic replay; "
+                "review active MEGA sessions and explicitly re-enable scheduling."
+            ),
+            "warning",
+            True,
+        )
+    if open_session_warning:
+        return (
+            "Session closure not confirmed",
+            "Partial" if outcome == Execution.OUTCOME_PARTIAL else "Unconfirmed",
+            _EXEC_OPEN_SESSION_WARNING_MESSAGE,
+            "warning",
+            True,
+        )
+    if (
+        failure_code == "mfa_required"
+        or latest_execution.signin_outcome == Execution.SIGNIN_AUTH_REQUIRED
+    ):
+        return (
+            "MFA or challenge required",
+            "Failed",
+            (
+                "MEGA requested an additional authentication challenge (such as "
+                "two-factor authentication). MegaLogin does not store MFA codes or "
+                "authenticator seeds. Automation was paused; sign in directly through "
+                "MEGA instead."
+            ),
+            "warning",
+            True,
+        )
+    if failure_code in _EXEC_FAILURE_GUIDANCE:
+        label, guidance, level, show_link = _EXEC_FAILURE_GUIDANCE[failure_code]
+        return label, "Failed", guidance, level, show_link
+
+    fallback_outcome = (
+        "Failed"
+        if outcome == Execution.OUTCOME_FAILED
+        else ("Partial" if outcome == Execution.OUTCOME_PARTIAL else "Unconfirmed")
+    )
+    return (
+        "Outcome unconfirmed",
+        fallback_outcome,
+        (
+            "The scheduled run ended with an unknown or unconfirmed outcome. "
+            "Do not assume MEGA received activity—sign in directly through MEGA if needed."
+        ),
+        "warning",
+        True,
+    )
+
+
+def _build_execution_display(
+    link: MegaLink,
+    schedule: Schedule | None,
+    latest_execution: Execution | None,
+) -> _ExecutionDisplay:
+    if latest_execution is None:
+        return _ExecutionDisplay(
+            exec_status_label="",
+            exec_outcome_label="",
+            exec_signin_label="",
+            exec_signout_label="",
+            exec_guidance_message="",
+            exec_alert_level="info",
+            exec_open_session_warning=False,
+            exec_open_session_warning_message="",
+            exec_stale_notice="",
+            exec_show_manual_mega_link=False,
+            exec_timestamp_text="",
+            exec_period="",
+        )
+
+    signin_label = _SIGNIN_OUTCOME_LABELS.get(
+        latest_execution.signin_outcome, "Unknown"
+    )
+    signout_label = _SIGNOUT_OUTCOME_LABELS.get(
+        latest_execution.signout_outcome, "Unconfirmed"
+    )
+    exec_timestamp = (
+        latest_execution.finished_at
+        or latest_execution.claimed_at
+        or latest_execution.created_at
+    )
+    if exec_timestamp is None:
+        exec_timestamp_text = ""
+    elif schedule is not None:
+        local_exec, utc_exec = format_schedule_instant(
+            exec_timestamp,
+            schedule.time_zone,
+        )
+        exec_timestamp_text = f"{local_exec} · {utc_exec}"
+    else:
+        exec_timestamp_text = exec_timestamp.astimezone(dt_timezone.utc).strftime(
+            "%Y-%m-%d %H:%M UTC"
+        )
+
+    is_stale_result = _is_stale_credential_result(
+        stale_flag=latest_execution.stale_credential_result,
+        status=latest_execution.status,
+        completed_status=Execution.STATUS_COMPLETED,
+        credential_version=latest_execution.credential_version,
+        current_credential_version=link.current_credential_version,
+    )
+    stale_notice = _EXEC_STALE_CREDENTIAL_NOTICE if is_stale_result else ""
+    open_session_warning = latest_execution.signout_outcome in (
+        Execution.SIGNOUT_FAILED,
+        Execution.SIGNOUT_UNCONFIRMED,
+    ) or latest_execution.failure_code in (
+        "signout_failed",
+        "signout_unconfirmed",
+        "worker_interrupted",
+    )
+    open_session_warning_message = (
+        _EXEC_OPEN_SESSION_WARNING_MESSAGE if open_session_warning else ""
+    )
+
+    status_label, outcome_label, guidance, alert_level, show_manual_link = (
+        _classify_execution_outcome(
+            latest_execution,
+            is_stale_result=is_stale_result,
+            open_session_warning=open_session_warning,
+        )
+    )
+    return _ExecutionDisplay(
+        exec_status_label=status_label,
+        exec_outcome_label=outcome_label,
+        exec_signin_label=signin_label,
+        exec_signout_label=signout_label,
+        exec_guidance_message=guidance,
+        exec_alert_level=alert_level,
+        exec_open_session_warning=open_session_warning,
+        exec_open_session_warning_message=open_session_warning_message,
+        exec_stale_notice=stale_notice,
+        exec_show_manual_mega_link=show_manual_link,
+        exec_timestamp_text=exec_timestamp_text,
+        exec_period=latest_execution.effective_local_period,
+    )
+
+
+def build_mega_link_display_entry(
+    link: MegaLink,
+    latest_attempt: MegaVerificationAttempt | None,
+    schedule: Schedule | None = None,
+    latest_execution: Execution | None = None,
+) -> MegaLinkDisplayEntry:
+    (
+        has_schedule,
+        schedule_enabled,
+        can_enable_schedule,
+        schedule_summary_label,
+        schedule_detail_text,
+        last_successful_run_text,
+    ) = _build_schedule_display(link, schedule)
+    verif = _build_verification_display(link, latest_attempt)
+    exec_display = _build_execution_display(link, schedule, latest_execution)
+
+    return MegaLinkDisplayEntry(
+        link=link,
+        latest_attempt=latest_attempt,
+        has_active_attempt=verif.has_active_attempt,
+        status_label=verif.status_label,
+        signin_label=verif.signin_label,
+        signout_label=verif.signout_label,
+        guidance_message=verif.guidance_message,
+        alert_level=verif.alert_level,
+        show_manual_mega_link=verif.show_manual_mega_link,
+        open_session_warning=verif.open_session_warning,
+        open_session_warning_message=verif.open_session_warning_message,
+        stale_notice=verif.stale_notice,
+        verify_button_label=verif.verify_button_label,
+        attempt_timestamp=verif.attempt_timestamp,
         schedule=schedule,
         has_schedule=has_schedule,
         schedule_enabled=schedule_enabled,
@@ -394,6 +906,22 @@ def build_mega_link_display_entry(
         schedule_summary_label=schedule_summary_label,
         schedule_detail_text=schedule_detail_text,
         last_successful_run_text=last_successful_run_text,
+        automation_guidance_message=_build_automation_guidance_message(
+            link, latest_execution
+        ),
+        latest_execution=latest_execution,
+        exec_status_label=exec_display.exec_status_label,
+        exec_outcome_label=exec_display.exec_outcome_label,
+        exec_signin_label=exec_display.exec_signin_label,
+        exec_signout_label=exec_display.exec_signout_label,
+        exec_guidance_message=exec_display.exec_guidance_message,
+        exec_alert_level=exec_display.exec_alert_level,
+        exec_open_session_warning=exec_display.exec_open_session_warning,
+        exec_open_session_warning_message=exec_display.exec_open_session_warning_message,
+        exec_stale_notice=exec_display.exec_stale_notice,
+        exec_show_manual_mega_link=exec_display.exec_show_manual_mega_link,
+        exec_timestamp_text=exec_display.exec_timestamp_text,
+        exec_period=exec_display.exec_period,
     )
 
 
@@ -411,8 +939,16 @@ def build_dashboard_context(
         else []
     )
     mega_links = [link for link, _, _ in link_rows]
+    latest_execs = latest_scheduled_executions_by_link_id(
+        [link.pk for link in mega_links]
+    )
     mega_link_entries = [
-        build_mega_link_display_entry(link, latest_attempt, schedule)
+        build_mega_link_display_entry(
+            link,
+            latest_attempt,
+            schedule,
+            latest_execution=latest_execs.get(link.pk),
+        )
         for link, latest_attempt, schedule in link_rows
     ]
     mega_status_key = request.GET.get("mega", "")

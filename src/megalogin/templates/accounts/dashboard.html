@@ -68,15 +68,7 @@
                     <dt class="col-sm-4">Automation</dt>
                     <dd class="col-sm-8">
                       {{ link.get_automation_state_display }}
-                      <div class="form-text mt-1">
-                        {% if entry.schedule_enabled %}
-                          Simulated monthly scheduling is active (MEGA_MODE=simulated, zero live MEGA calls). Live MEGA execution remains off pending policy confirmation (V-03); for now, sign in to MEGA manually.
-                        {% elif link.verification_state == "verified" %}
-                          Configure and enable a simulated monthly schedule below (MEGA_MODE=simulated, zero live MEGA calls). Verification alone does not establish unattended feasibility or inactivity credit. Live MEGA execution remains off pending policy confirmation (V-03). For now, sign in to MEGA manually.
-                        {% else %}
-                          Automation is unavailable until account verification (F-03) and MEGA policy confirmation are complete. For now, sign in to MEGA manually.
-                        {% endif %}
-                      </div>
+                      <div class="form-text mt-1">{{ entry.automation_guidance_message }}</div>
                     </dd>
                     <dt class="col-sm-4">Credentials</dt>
                     <dd class="col-sm-8">
@@ -90,6 +82,46 @@
                     </dd>
                     <dt class="col-sm-4">Last successful scheduled run</dt>
                     <dd class="col-sm-8">{{ entry.last_successful_run_text }}</dd>
+                    {% if entry.latest_execution %}
+                      <dt class="col-sm-4">Latest scheduled run</dt>
+                      <dd class="col-sm-8">
+                        <div>
+                          <strong>{{ entry.exec_status_label }}</strong>
+                          {% if entry.exec_outcome_label != entry.exec_status_label %}
+                            <span class="badge text-bg-{% if entry.exec_alert_level == 'danger' %}danger{% elif entry.exec_alert_level == 'warning' %}warning{% elif entry.exec_alert_level == 'success' %}success{% else %}secondary{% endif %}">{{ entry.exec_outcome_label }}</span>
+                          {% endif %}
+                          {% if entry.exec_timestamp_text %}
+                            <span class="text-body-secondary">({{ entry.exec_timestamp_text }})</span>
+                          {% endif %}
+                        </div>
+                        <div class="small text-body-secondary mt-1">
+                          {% if entry.exec_period %}Period {{ entry.exec_period }} · {% endif %}<code>MEGA_MODE=simulated</code>
+                        </div>
+                        <div class="small text-body-secondary mt-1">
+                          Sign-in: {{ entry.exec_signin_label }} · Sign-out: {{ entry.exec_signout_label }}
+                        </div>
+                        {% if entry.exec_stale_notice %}
+                          <div class="alert alert-secondary py-2 px-3 mt-2 mb-0" role="status">
+                            {{ entry.exec_stale_notice }}
+                          </div>
+                        {% endif %}
+                        {% if entry.exec_open_session_warning %}
+                          <div class="alert alert-warning py-2 px-3 mt-2 mb-0" role="alert">
+                            {{ entry.exec_open_session_warning_message }}
+                          </div>
+                        {% endif %}
+                        {% if entry.exec_guidance_message and entry.exec_guidance_message != entry.exec_open_session_warning_message %}
+                          <div class="alert alert-{{ entry.exec_alert_level }} py-2 px-3 mt-2 mb-0" role="{% if entry.exec_alert_level == 'danger' or entry.exec_alert_level == 'warning' %}alert{% else %}status{% endif %}">
+                            {{ entry.exec_guidance_message }}
+                          </div>
+                        {% endif %}
+                        {% if entry.exec_show_manual_mega_link %}
+                          <div class="mt-2">
+                            <a href="https://mega.nz/login" rel="noopener noreferrer" target="_blank">Sign in directly through MEGA</a>
+                          </div>
+                        {% endif %}
+                      </dd>
+                    {% endif %}
                     {% if entry.latest_attempt %}
                       <dt class="col-sm-4">Latest verification</dt>
                       <dd class="col-sm-8">
