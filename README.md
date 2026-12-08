@@ -78,6 +78,20 @@ uv run --locked python manage.py run_mega_verification --settings=megalogin.conf
 
 Once a linked MEGA account is verified on `/dashboard/`, click **Configure schedule** (or **Edit schedule**) to pick a preferred day of the month (`1–31`) and an IANA time zone (`zoneinfo`, backed by `tzdata`), preview the exact effective next run (local time at `09:00`, UTC equivalent, and any short-month clamping or DST adjustments), and optionally enable the simulated schedule. Live MEGA access and live scheduling remain disabled (`MEGA_MODE=simulated`, `MEGA_LIVE_ENABLED=false`, `MEGA_SCHEDULING_ENABLED=false`, enforced by `megalogin.mega.E004`) while MEGA policy confirmation (V-03) is open.
 
+### Run simulated scheduled MEGA cycles locally
+
+From the separate worker PowerShell window (`POSTGRES_PASSWORD`, `DJANGO_SECRET_KEY`, `CREDENTIAL_PRIVATE_KEY`, and `MEGA_MODE="simulated"`, without `CREDENTIAL_PUBLIC_KEY` or `CREDENTIAL_KEY_VERSION`), run due simulated schedules and overdue/stale reconciliation without contacting live MEGA:
+
+```powershell
+$env:MEGA_MODE = "simulated"
+uv run --locked python manage.py check --settings=megalogin.config.worker
+uv run --locked python manage.py run_scheduled_mega_runs --settings=megalogin.config.worker
+# Optional: supply an explicit UTC timestamp (--now) or simulated outcome (--scenario)
+uv run --locked python manage.py run_scheduled_mega_runs --settings=megalogin.config.worker --now="2026-12-15T14:00:00Z" --scenario=confirmed
+```
+
+`run_scheduled_mega_runs` refuses to run outside `megalogin.config.worker` or if `MEGA_LIVE_ENABLED` or `MEGA_SCHEDULING_ENABLED` is enabled. Simulated success does not prove MEGA inactivity credit, and live MEGA remains disabled throughout Phase 5.
+
 ## Verify a pull request
 
 The workflow runs four jobs on pull requests targeting `main`. Use a clean standalone clone for local reproduction so the secret scanner can read the Git objects inside its read-only checkout mount. On a Linux machine with Docker, Bash, OpenSSL and uv 0.13.13, run the following from the clone root. Free loopback port 55432 for QA. The scripts create fresh PostgreSQL 17 containers, generate temporary values, and remove the containers on exit.
