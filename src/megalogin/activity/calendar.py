@@ -307,3 +307,50 @@ def calculate_next_scheduled_run(
         local_time=validated_time,
     )
     return replace(rollover_slot, reason="no_remaining_day_this_month_next_month")
+
+
+def _normalize_local_comparison_pair(
+    *,
+    due_at_utc: datetime,
+    time_zone: str,
+    now_utc: datetime,
+) -> tuple[datetime, datetime, datetime, datetime]:
+    due_utc_norm = _validate_now_utc(due_at_utc)
+    now_utc_norm = _validate_now_utc(now_utc)
+    tz = ZoneInfo(validate_iana_timezone(time_zone))
+    return (
+        due_utc_norm,
+        now_utc_norm,
+        due_utc_norm.astimezone(tz),
+        now_utc_norm.astimezone(tz),
+    )
+
+
+def is_scheduled_day_elapsed(
+    *,
+    due_at_utc: datetime,
+    time_zone: str,
+    now_utc: datetime,
+) -> bool:
+    """Return True iff due_at has arrived and now's local date is past due's local date."""
+    due_utc_norm, now_utc_norm, due_local, now_local = _normalize_local_comparison_pair(
+        due_at_utc=due_at_utc,
+        time_zone=time_zone,
+        now_utc=now_utc,
+    )
+    return now_utc_norm >= due_utc_norm and now_local.date() > due_local.date()
+
+
+def is_due_within_planned_local_day(
+    *,
+    due_at_utc: datetime,
+    time_zone: str,
+    now_utc: datetime,
+) -> bool:
+    """Return True iff due_at has arrived and now shares due's local calendar date."""
+    due_utc_norm, now_utc_norm, due_local, now_local = _normalize_local_comparison_pair(
+        due_at_utc=due_at_utc,
+        time_zone=time_zone,
+        now_utc=now_utc,
+    )
+    return now_utc_norm >= due_utc_norm and now_local.date() == due_local.date()

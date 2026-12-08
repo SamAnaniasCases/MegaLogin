@@ -10,7 +10,7 @@ from django.db import IntegrityError, transaction
 from django.utils import timezone
 
 from megalogin.accounts.models import Owner
-from megalogin.activity.models import Schedule
+from megalogin.activity.models import Execution, Schedule
 from megalogin.mega.crypto import (
     CredentialEncryptionConfigError,
     encrypt_credential_envelope,
@@ -149,6 +149,18 @@ def request_mega_link_verification(
         if link is None:
             raise MegaLinkNotFoundError("Linked MEGA account was not found.")
 
+        if Execution.objects.filter(
+            link=link,
+            status__in=[
+                Execution.STATUS_QUEUED,
+                Execution.STATUS_RUNNING,
+            ],
+        ).exists():
+            raise VerificationAlreadyInProgressError(
+                "A scheduled or manual MEGA run is currently in progress for this "
+                "account. Wait for it to finish before verifying."
+            )
+
         if MegaVerificationAttempt.objects.filter(
             link=link,
             status__in=[
@@ -264,6 +276,11 @@ def update_mega_link_credentials(
     link_id: uuid.UUID,
     new_password: str,
 ) -> MegaLink:
+    from megalogin.activity.services import (
+        cancel_queued_executions_for_locked_link,
+        suspend_schedule_for_locked_link,
+    )
+
     if not isinstance(new_password, str) or not new_password:
         raise ValueError("Enter a non-empty MEGA account password.")
 
@@ -294,6 +311,12 @@ def update_mega_link_credentials(
                 link.pk,
             )
             raise
+
+        # Strict global lock order: MegaLink -> Schedule -> Execution -> MegaVerificationAttempt
+        suspend_schedule_for_locked_link(link, reason="credentials_updated")
+        cancel_queued_executions_for_locked_link(
+            link, reason="credentials_superseded", now_utc=now
+        )
 
         queued_attempts = list(
             MegaVerificationAttempt.objects.select_for_update().filter(
@@ -345,10 +368,6 @@ def update_mega_link_credentials(
             },
         )
 
-        from megalogin.activity.services import suspend_schedule_for_locked_link
-
-        suspend_schedule_for_locked_link(link, reason="credentials_updated")
-
     for attempt_id, credential_version in cancelled_attempts:
         logger.info(
             "event=mega_verification_cancelled owner_id=%s link_id=%s attempt_id=%s credential_version=%s reason=%s",
@@ -370,6 +389,8 @@ def update_mega_link_credentials(
 
 
 def remove_mega_link(owner: Owner, *, link_id: uuid.UUID) -> None:
+    from megalogin.activity.services import cancel_queued_executions_for_locked_link
+
     now = timezone.now()
     cancelled_attempts: list[tuple[uuid.UUID, int]] = []
     with transaction.atomic():
@@ -378,6 +399,22 @@ def remove_mega_link(owner: Owner, *, link_id: uuid.UUID) -> None:
         )
         if link is None:
             raise MegaLinkNotFoundError("Linked MEGA account was not found.")
+
+        # Strict global lock order: MegaLink -> Schedule -> Execution -> MegaVerificationAttempt
+        Schedule.objects.select_for_update().filter(link=link).first()
+        active_executions = list(
+            Execution.objects.select_for_update().filter(
+                link=link,
+                status__in=[
+                    Execution.STATUS_QUEUED,
+                    Execution.STATUS_RUNNING,
+                ],
+            )
+        )
+        had_active_execution = bool(active_executions)
+        cancel_queued_executions_for_locked_link(
+            link, reason="link_removed", now_utc=now
+        )
 
         active_attempts = list(
             MegaVerificationAttempt.objects.select_for_update().filter(
@@ -419,10 +456,11 @@ def remove_mega_link(owner: Owner, *, link_id: uuid.UUID) -> None:
         )
 
     logger.info(
-        "event=mega_link_removed owner_id=%s link_id=%s had_active_verification=%s",
+        "event=mega_link_removed owner_id=%s link_id=%s had_active_verification=%s had_active_execution=%s",
         owner.pk,
         link_id,
         str(had_active_verification).lower(),
+        str(had_active_execution).lower(),
     )
 
 

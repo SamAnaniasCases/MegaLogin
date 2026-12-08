@@ -14,6 +14,8 @@ from megalogin.activity.calendar import (
     _selectable_timezone_set,
     calculate_following_month_run,
     calculate_next_scheduled_run,
+    is_due_within_planned_local_day,
+    is_scheduled_day_elapsed,
     list_selectable_timezones,
     resolve_local_slot,
     validate_iana_timezone,
@@ -513,3 +515,160 @@ def test_europe_berlin_schedule_is_invariant_under_django_timezone_override(
         overridden_slot.effective_local_period == baseline_slot.effective_local_period
     )
     assert overridden_slot == baseline_slot
+
+
+@pytest.mark.parametrize(
+    ("time_zone", "due_at_utc", "now_utc", "expected_elapsed", "expected_due_within"),
+    [
+        # Before due_at -> (False, False)
+        (
+            "America/New_York",
+            datetime(2026, 4, 15, 13, 0, tzinfo=timezone.utc),  # 09:00 EDT
+            datetime(2026, 4, 15, 12, 59, 59, tzinfo=timezone.utc),  # 08:59:59 EDT
+            False,
+            False,
+        ),
+        (
+            "America/New_York",
+            datetime(2026, 4, 15, 13, 0, tzinfo=timezone.utc),
+            datetime(2026, 4, 14, 13, 0, tzinfo=timezone.utc),  # prior day
+            False,
+            False,
+        ),
+        # Exact due_at -> (False, True)
+        (
+            "America/New_York",
+            datetime(2026, 4, 15, 13, 0, tzinfo=timezone.utc),  # 09:00 EDT
+            datetime(2026, 4, 15, 13, 0, tzinfo=timezone.utc),
+            False,
+            True,
+        ),
+        # Across UTC date boundary while still same planned local day -> (False, True)
+        (
+            "America/New_York",
+            datetime(2026, 4, 15, 13, 0, tzinfo=timezone.utc),  # 2026-04-15 09:00 EDT
+            datetime(2026, 4, 16, 3, 30, tzinfo=timezone.utc),  # 2026-04-15 23:30 EDT
+            False,
+            True,
+        ),
+        (
+            "America/New_York",
+            datetime(2026, 4, 15, 13, 0, tzinfo=timezone.utc),  # 2026-04-15 09:00 EDT
+            datetime(
+                2026, 4, 16, 3, 59, 59, tzinfo=timezone.utc
+            ),  # 2026-04-15 23:59:59 EDT
+            False,
+            True,
+        ),
+        # Exact local midnight next day -> (True, False)
+        (
+            "America/New_York",
+            datetime(2026, 4, 15, 13, 0, tzinfo=timezone.utc),  # 2026-04-15 09:00 EDT
+            datetime(
+                2026, 4, 16, 4, 0, 0, tzinfo=timezone.utc
+            ),  # 2026-04-16 00:00:00 EDT
+            True,
+            False,
+        ),
+        # Spring-forward DST local day (2026-03-08 America/New_York, 23h day)
+        (
+            "America/New_York",
+            datetime(
+                2026, 3, 8, 13, 0, tzinfo=timezone.utc
+            ),  # 2026-03-08 09:00 EDT (-04:00)
+            datetime(
+                2026, 3, 8, 12, 59, 59, tzinfo=timezone.utc
+            ),  # 08:59:59 EDT (before due)
+            False,
+            False,
+        ),
+        (
+            "America/New_York",
+            datetime(2026, 3, 8, 13, 0, tzinfo=timezone.utc),  # 2026-03-08 09:00 EDT
+            datetime(
+                2026, 3, 9, 3, 59, 59, tzinfo=timezone.utc
+            ),  # 2026-03-08 23:59:59 EDT
+            False,
+            True,
+        ),
+        (
+            "America/New_York",
+            datetime(2026, 3, 8, 13, 0, tzinfo=timezone.utc),  # 2026-03-08 09:00 EDT
+            datetime(
+                2026, 3, 9, 4, 0, 0, tzinfo=timezone.utc
+            ),  # 2026-03-09 00:00:00 EDT
+            True,
+            False,
+        ),
+        # Fall-back DST local day (2026-11-01 America/New_York, 25h day)
+        (
+            "America/New_York",
+            datetime(
+                2026, 11, 1, 5, 30, tzinfo=timezone.utc
+            ),  # 01:30 EDT (first occurrence)
+            datetime(
+                2026, 11, 1, 6, 30, tzinfo=timezone.utc
+            ),  # 01:30 EST (second occurrence, same day)
+            False,
+            True,
+        ),
+        (
+            "America/New_York",
+            datetime(
+                2026, 11, 1, 14, 0, tzinfo=timezone.utc
+            ),  # 2026-11-01 09:00 EST (-05:00)
+            datetime(
+                2026, 11, 2, 4, 59, 59, tzinfo=timezone.utc
+            ),  # 2026-11-01 23:59:59 EST
+            False,
+            True,
+        ),
+        (
+            "America/New_York",
+            datetime(2026, 11, 1, 14, 0, tzinfo=timezone.utc),  # 2026-11-01 09:00 EST
+            datetime(
+                2026, 11, 2, 5, 0, 0, tzinfo=timezone.utc
+            ),  # 2026-11-02 00:00:00 EST
+            True,
+            False,
+        ),
+    ],
+)
+def test_local_day_cutoff_helpers_fixed_clock_and_dst(
+    time_zone,
+    due_at_utc,
+    now_utc,
+    expected_elapsed,
+    expected_due_within,
+):
+    assert (
+        is_scheduled_day_elapsed(
+            due_at_utc=due_at_utc,
+            time_zone=time_zone,
+            now_utc=now_utc,
+        )
+        is expected_elapsed
+    )
+    assert (
+        is_due_within_planned_local_day(
+            due_at_utc=due_at_utc,
+            time_zone=time_zone,
+            now_utc=now_utc,
+        )
+        is expected_due_within
+    )
+
+
+def test_local_day_cutoff_helpers_reject_naive_datetimes_and_invalid_timezones():
+    aware = datetime(2026, 4, 15, 13, 0, tzinfo=timezone.utc)
+    naive = datetime(2026, 4, 15, 13, 0)
+
+    for fn in (is_scheduled_day_elapsed, is_due_within_planned_local_day):
+        with pytest.raises(InvalidScheduleInputError):
+            fn(due_at_utc=naive, time_zone="UTC", now_utc=aware)
+        with pytest.raises(InvalidScheduleInputError):
+            fn(due_at_utc=aware, time_zone="UTC", now_utc=naive)
+        with pytest.raises(InvalidScheduleInputError):
+            fn(due_at_utc=aware, time_zone="Invalid/Zone", now_utc=aware)
+        with pytest.raises(InvalidScheduleInputError):
+            fn(due_at_utc=aware, time_zone=" UTC", now_utc=aware)
