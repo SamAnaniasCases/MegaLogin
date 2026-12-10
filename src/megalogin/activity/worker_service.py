@@ -59,6 +59,13 @@ class ScheduledWorkerSummary(TypedDict):
     outcomes: list[dict[str, str]]
 
 
+class ManualTestWorkerSummary(TypedDict):
+    reconciled_stale: int
+    processed: int
+    cancelled: int
+    outcomes: list[dict[str, str]]
+
+
 @dataclass(frozen=True)
 class _ClaimedScheduledRun:
     execution_id: uuid.UUID
@@ -72,6 +79,18 @@ class _ClaimedScheduledRun:
     effective_local_period: str
     due_at: datetime
     schedule_revision: int
+
+
+@dataclass(frozen=True)
+class _ClaimedManualTest:
+    execution_id: uuid.UUID
+    claim_token: uuid.UUID
+    owner_id: int
+    link_id: uuid.UUID
+    normalized_identifier: str
+    credential_version: int
+    key_version: str
+    ciphertext: bytes
 
 
 def _resolve_now_utc(now_utc: datetime | None) -> datetime:
@@ -124,6 +143,52 @@ def _has_active_operations(link: MegaLink) -> bool:
             MegaVerificationAttempt.STATUS_RUNNING,
         ],
     ).exists()
+
+
+def _has_enabled_schedule(link: MegaLink, schedule: Schedule | None) -> bool:
+    return link.automation_state == MegaLink.AUTOMATION_SCHEDULED or (
+        schedule is not None and schedule.is_enabled
+    )
+
+
+def _save_execution_result_fields(
+    execution: Execution,
+    *,
+    result: AuthCycleResult,
+    is_stale: bool,
+    persist_now: datetime,
+) -> None:
+    execution.status = (
+        Execution.STATUS_CANCELLED if result.cancelled else Execution.STATUS_COMPLETED
+    )
+    execution.signin_outcome = result.signin_outcome
+    execution.signout_outcome = result.signout_outcome
+    execution.overall_outcome = result.overall_outcome
+    execution.failure_code = result.failure_code
+    execution.stale_credential_result = is_stale
+    execution.finished_at = persist_now
+    execution.save(
+        update_fields=[
+            "status",
+            "signin_outcome",
+            "signout_outcome",
+            "overall_outcome",
+            "failure_code",
+            "stale_credential_result",
+            "finished_at",
+        ]
+    )
+
+
+def _select_completion_log_fn(result: AuthCycleResult) -> Callable[..., None]:
+    if result.failure_code in _ERROR_FAILURE_CODES or result.signout_outcome in (
+        Execution.SIGNOUT_FAILED,
+        Execution.SIGNOUT_UNCONFIRMED,
+    ):
+        return logger.error
+    if result.overall_outcome == Execution.OUTCOME_SUCCESSFUL:
+        return logger.info
+    return logger.warning
 
 
 def _advance_schedule_to_following_month(
@@ -189,9 +254,11 @@ def reconcile_stale_executions(
             if link is None:
                 continue
 
-            Schedule.objects.select_for_update(skip_locked=True).filter(
-                link=link
-            ).first()
+            schedule = (
+                Schedule.objects.select_for_update(skip_locked=True)
+                .filter(link=link)
+                .first()
+            )
 
             execution = (
                 Execution.objects.select_for_update(skip_locked=True)
@@ -227,11 +294,16 @@ def reconcile_stale_executions(
                 ]
             )
 
-            if link.automation_state != MegaLink.AUTOMATION_PAUSED:
-                link.automation_state = MegaLink.AUTOMATION_PAUSED
-                link.save(update_fields=["automation_state", "updated_at"])
+            should_pause = execution.kind == Execution.KIND_SCHEDULED or (
+                not execution.stale_credential_result
+                and _has_enabled_schedule(link, schedule)
+            )
+            if should_pause:
+                if link.automation_state != MegaLink.AUTOMATION_PAUSED:
+                    link.automation_state = MegaLink.AUTOMATION_PAUSED
+                    link.save(update_fields=["automation_state", "updated_at"])
 
-            suspend_schedule_for_locked_link(link, reason="worker_interrupted")
+                suspend_schedule_for_locked_link(link, reason="worker_interrupted")
             reconciled_info = (
                 link.owner_id,
                 link.pk,
@@ -251,10 +323,16 @@ def reconcile_stale_executions(
                 cred_version,
                 effective_period,
             ) = reconciled_info
+            event_name = (
+                "mega_manual_test_reconciled"
+                if kind == Execution.KIND_MANUAL_TEST
+                else "mega_scheduled_run_reconciled"
+            )
             logger.error(
-                "event=mega_scheduled_run_reconciled owner_id=%s link_id=%s execution_id=%s "
+                "event=%s owner_id=%s link_id=%s execution_id=%s "
                 "kind=%s credential_version=%s effective_local_period=%s overall_outcome=%s "
                 "failure_code=%s",
+                event_name,
                 owner_id,
                 rec_link_id,
                 exec_id,
@@ -693,27 +771,11 @@ def _persist_scheduled_result(
                 is_stale = (
                     link.current_credential_version != execution.credential_version
                 )
-                execution.status = (
-                    Execution.STATUS_CANCELLED
-                    if result.cancelled
-                    else Execution.STATUS_COMPLETED
-                )
-                execution.signin_outcome = result.signin_outcome
-                execution.signout_outcome = result.signout_outcome
-                execution.overall_outcome = result.overall_outcome
-                execution.failure_code = result.failure_code
-                execution.stale_credential_result = is_stale
-                execution.finished_at = persist_now
-                execution.save(
-                    update_fields=[
-                        "status",
-                        "signin_outcome",
-                        "signout_outcome",
-                        "overall_outcome",
-                        "failure_code",
-                        "stale_credential_result",
-                        "finished_at",
-                    ]
+                _save_execution_result_fields(
+                    execution,
+                    result=result,
+                    is_stale=is_stale,
+                    persist_now=persist_now,
                 )
                 persisted = True
 
@@ -786,15 +848,7 @@ def _persist_scheduled_result(
             str(is_stale).lower(),
         )
     else:
-        if result.failure_code in _ERROR_FAILURE_CODES or result.signout_outcome in (
-            Execution.SIGNOUT_FAILED,
-            Execution.SIGNOUT_UNCONFIRMED,
-        ):
-            log_fn = logger.error
-        elif result.overall_outcome == Execution.OUTCOME_SUCCESSFUL:
-            log_fn = logger.info
-        else:
-            log_fn = logger.warning
+        log_fn = _select_completion_log_fn(result)
 
         log_fn(
             "event=mega_scheduled_run_completed owner_id=%s link_id=%s execution_id=%s "
@@ -897,6 +951,486 @@ def process_scheduled_mega_runs(
     return {
         "reconciled_stale": reconciled_stale,
         "missed": missed,
+        "processed": processed,
+        "cancelled": cancelled,
+        "outcomes": outcomes,
+    }
+
+
+def _claim_next_queued_manual_test(
+    *,
+    effective_now: datetime,
+    link_id: uuid.UUID | None,
+    outcomes: list[dict[str, str]],
+) -> tuple[_ClaimedManualTest | None, int]:
+    skipped_execution_ids: set[uuid.UUID] = set()
+    cancelled_count = 0
+
+    while True:
+        candidate_qs = Execution.objects.filter(
+            kind=Execution.KIND_MANUAL_TEST,
+            status=Execution.STATUS_QUEUED,
+        )
+        if link_id is not None:
+            candidate_qs = candidate_qs.filter(link_id=link_id)
+        if skipped_execution_ids:
+            candidate_qs = candidate_qs.exclude(pk__in=skipped_execution_ids)
+
+        candidates = list(
+            candidate_qs.order_by("created_at", "id").values_list("id", "link_id")[
+                :_CLAIM_BATCH_SIZE
+            ]
+        )
+        if not candidates:
+            return None, cancelled_count
+
+        any_cancelled = False
+        for cand_exec_id, cand_link_id in candidates:
+            claimed: _ClaimedManualTest | None = None
+            cancelled_info: tuple[int, uuid.UUID, uuid.UUID, int, str, bool] | None = (
+                None
+            )
+
+            with transaction.atomic():
+                # Strict global lock ordering:
+                # MegaLink -> Schedule -> Execution -> MegaVerificationAttempt.
+                link = (
+                    MegaLink.objects.select_for_update(skip_locked=True)
+                    .filter(pk=cand_link_id)
+                    .first()
+                )
+                if link is None:
+                    skipped_execution_ids.add(cand_exec_id)
+                    continue
+
+                Schedule.objects.select_for_update(skip_locked=True).filter(
+                    link=link
+                ).first()
+
+                execution = (
+                    Execution.objects.select_for_update(skip_locked=True)
+                    .filter(
+                        pk=cand_exec_id,
+                        link=link,
+                        kind=Execution.KIND_MANUAL_TEST,
+                        status=Execution.STATUS_QUEUED,
+                    )
+                    .first()
+                )
+                if execution is None:
+                    skipped_execution_ids.add(cand_exec_id)
+                    continue
+
+                has_running_execution = Execution.objects.filter(
+                    link=link,
+                    status=Execution.STATUS_RUNNING,
+                ).exists()
+                has_active_verification = (
+                    MegaVerificationAttempt.objects.select_for_update(skip_locked=True)
+                    .filter(
+                        link=link,
+                        status__in=[
+                            MegaVerificationAttempt.STATUS_QUEUED,
+                            MegaVerificationAttempt.STATUS_RUNNING,
+                        ],
+                    )
+                    .first()
+                    is not None
+                )
+                if (
+                    link.automation_state == MegaLink.AUTOMATION_IN_PROGRESS
+                    or has_running_execution
+                    or has_active_verification
+                ):
+                    skipped_execution_ids.add(cand_exec_id)
+                    continue
+
+                cancel_reason: str | None = None
+                if execution.credential_version != link.current_credential_version:
+                    cancel_reason = "credentials_superseded"
+                elif link.eligibility_confirmed_at is None:
+                    cancel_reason = "eligibility_missing"
+                elif not _is_link_eligible_and_verified(link):
+                    cancel_reason = "verification_required"
+
+                if cancel_reason is not None:
+                    is_stale = (
+                        link.current_credential_version != execution.credential_version
+                    )
+                    execution.status = Execution.STATUS_CANCELLED
+                    execution.overall_outcome = Execution.OUTCOME_CANCELLED
+                    execution.failure_code = cancel_reason
+                    execution.stale_credential_result = is_stale
+                    execution.finished_at = effective_now
+                    execution.save(
+                        update_fields=[
+                            "status",
+                            "overall_outcome",
+                            "failure_code",
+                            "stale_credential_result",
+                            "finished_at",
+                        ]
+                    )
+                    cancelled_info = (
+                        link.owner_id,
+                        link.pk,
+                        execution.pk,
+                        execution.credential_version,
+                        cancel_reason,
+                        is_stale,
+                    )
+                else:
+                    cred = MegaCredential.objects.filter(link=link).first()
+                    if (
+                        cred is None
+                        or cred.credential_version != execution.credential_version
+                    ):
+                        skipped_execution_ids.add(cand_exec_id)
+                        continue
+
+                    claim_token = uuid.uuid4()
+                    execution.status = Execution.STATUS_RUNNING
+                    execution.claim_token = claim_token
+                    execution.claimed_at = effective_now
+                    execution.save(
+                        update_fields=["status", "claim_token", "claimed_at"]
+                    )
+                    claimed = _ClaimedManualTest(
+                        execution_id=execution.pk,
+                        claim_token=claim_token,
+                        owner_id=link.owner_id,
+                        link_id=link.pk,
+                        normalized_identifier=link.normalized_identifier,
+                        credential_version=execution.credential_version,
+                        key_version=cred.key_version,
+                        ciphertext=bytes(cred.ciphertext),
+                    )
+
+            if cancelled_info is not None:
+                any_cancelled = True
+                cancelled_count += 1
+                (
+                    c_owner_id,
+                    c_link_id,
+                    c_exec_id,
+                    c_cred_version,
+                    c_reason,
+                    c_is_stale,
+                ) = cancelled_info
+                logger.info(
+                    "event=mega_manual_test_cancelled owner_id=%s link_id=%s execution_id=%s "
+                    "credential_version=%s reason=%s stale=%s",
+                    c_owner_id,
+                    c_link_id,
+                    c_exec_id,
+                    c_cred_version,
+                    c_reason,
+                    str(c_is_stale).lower(),
+                )
+                outcomes.append(
+                    {
+                        "execution_id": str(c_exec_id),
+                        "link_id": str(c_link_id),
+                        "signin_outcome": Execution.SIGNIN_NOT_ATTEMPTED,
+                        "signout_outcome": Execution.SIGNOUT_NOT_ATTEMPTED,
+                        "overall_outcome": Execution.OUTCOME_CANCELLED,
+                        "failure_code": c_reason,
+                        "stale_credential_result": str(c_is_stale).lower(),
+                    }
+                )
+                continue
+
+            if claimed is not None:
+                return claimed, cancelled_count
+
+        if not any_cancelled and len(candidates) < _CLAIM_BATCH_SIZE:
+            return None, cancelled_count
+
+
+def _revalidate_manual_before_signin(claimed: _ClaimedManualTest) -> str | None:
+    link = MegaLink.objects.filter(pk=claimed.link_id).first()
+    if link is None:
+        return "link_removed"
+    if not Execution.objects.filter(
+        pk=claimed.execution_id,
+        link=link,
+        claim_token=claimed.claim_token,
+        status=Execution.STATUS_RUNNING,
+    ).exists():
+        return "claim_lost"
+    if link.current_credential_version != claimed.credential_version:
+        return "credentials_superseded"
+    if link.eligibility_confirmed_at is None:
+        return "eligibility_missing"
+    if not _is_link_eligible_and_verified(link):
+        return "verification_required"
+    return None
+
+
+def _reset_verification_and_pause_if_scheduled(
+    link: MegaLink,
+    schedule: Schedule | None,
+    *,
+    verification_state: str,
+    reason: str,
+) -> None:
+    link.verification_state = verification_state
+    link.verified_at = None
+    link.verified_credential_version = None
+    update_fields = [
+        "verification_state",
+        "verified_at",
+        "verified_credential_version",
+        "updated_at",
+    ]
+    if _has_enabled_schedule(link, schedule):
+        link.automation_state = MegaLink.AUTOMATION_PAUSED
+        update_fields.append("automation_state")
+        link.save(update_fields=update_fields)
+        suspend_schedule_for_locked_link(link, reason=reason)
+    else:
+        link.save(update_fields=update_fields)
+
+
+def _apply_manual_test_outcome_transitions(
+    *,
+    link: MegaLink,
+    schedule: Schedule | None,
+    result: AuthCycleResult,
+) -> None:
+    if result.cancelled or result.overall_outcome == Execution.OUTCOME_SUCCESSFUL:
+        return
+
+    if result.signin_outcome == Execution.SIGNIN_AUTH_REQUIRED:
+        _reset_verification_and_pause_if_scheduled(
+            link,
+            schedule,
+            verification_state=MegaLink.VERIFICATION_AUTH_REQUIRED,
+            reason="mfa_required",
+        )
+        return
+
+    if result.failure_code in _RESET_TO_PENDING_FAILURE_CODES:
+        _reset_verification_and_pause_if_scheduled(
+            link,
+            schedule,
+            verification_state=MegaLink.VERIFICATION_PENDING,
+            reason=result.failure_code,
+        )
+        return
+
+    if result.signout_outcome in (
+        Execution.SIGNOUT_FAILED,
+        Execution.SIGNOUT_UNCONFIRMED,
+    ):
+        if _has_enabled_schedule(link, schedule):
+            link.automation_state = MegaLink.AUTOMATION_PAUSED
+            link.save(update_fields=["automation_state", "updated_at"])
+            suspend_schedule_for_locked_link(
+                link, reason=result.failure_code or "signout_unconfirmed"
+            )
+        return
+
+
+def _persist_manual_test_result(
+    claimed: _ClaimedManualTest,
+    result: AuthCycleResult,
+    *,
+    persist_now: datetime,
+) -> dict[str, str] | None:
+    link_removed = False
+    persisted = False
+    is_stale = False
+
+    with transaction.atomic():
+        # Strict global lock ordering: MegaLink -> Schedule -> Execution.
+        link = MegaLink.objects.select_for_update().filter(pk=claimed.link_id).first()
+        if link is None:
+            link_removed = True
+        else:
+            schedule = Schedule.objects.select_for_update().filter(link=link).first()
+            execution = (
+                Execution.objects.select_for_update()
+                .filter(
+                    pk=claimed.execution_id,
+                    link=link,
+                    claim_token=claimed.claim_token,
+                    status=Execution.STATUS_RUNNING,
+                )
+                .first()
+            )
+            if execution is not None:
+                is_stale = (
+                    link.current_credential_version != execution.credential_version
+                )
+                _save_execution_result_fields(
+                    execution,
+                    result=result,
+                    is_stale=is_stale,
+                    persist_now=persist_now,
+                )
+                persisted = True
+
+                if not is_stale:
+                    _apply_manual_test_outcome_transitions(
+                        link=link,
+                        schedule=schedule,
+                        result=result,
+                    )
+
+    if link_removed:
+        log_fn = (
+            logger.error
+            if result.signout_outcome
+            in (Execution.SIGNOUT_FAILED, Execution.SIGNOUT_UNCONFIRMED)
+            else logger.info
+        )
+        log_fn(
+            "event=mega_manual_test_link_removed owner_id=%s link_id=%s execution_id=%s "
+            "credential_version=%s signin_outcome=%s signout_outcome=%s "
+            "overall_outcome=%s failure_code=%s",
+            claimed.owner_id,
+            claimed.link_id,
+            claimed.execution_id,
+            claimed.credential_version,
+            result.signin_outcome,
+            result.signout_outcome,
+            result.overall_outcome,
+            result.failure_code,
+        )
+        return {
+            "execution_id": str(claimed.execution_id),
+            "link_id": str(claimed.link_id),
+            "signin_outcome": result.signin_outcome,
+            "signout_outcome": result.signout_outcome,
+            "overall_outcome": result.overall_outcome,
+            "failure_code": result.failure_code,
+            "stale_credential_result": "false",
+            "link_removed": "true",
+        }
+
+    if not persisted:
+        logger.warning(
+            "event=mega_manual_test_claim_lost owner_id=%s link_id=%s execution_id=%s "
+            "credential_version=%s signin_outcome=%s signout_outcome=%s",
+            claimed.owner_id,
+            claimed.link_id,
+            claimed.execution_id,
+            claimed.credential_version,
+            result.signin_outcome,
+            result.signout_outcome,
+        )
+        return None
+
+    if result.cancelled:
+        logger.info(
+            "event=mega_manual_test_cancelled owner_id=%s link_id=%s execution_id=%s "
+            "credential_version=%s reason=%s stale=%s",
+            claimed.owner_id,
+            claimed.link_id,
+            claimed.execution_id,
+            claimed.credential_version,
+            result.failure_code,
+            str(is_stale).lower(),
+        )
+    else:
+        log_fn = _select_completion_log_fn(result)
+        log_fn(
+            "event=mega_manual_test_completed owner_id=%s link_id=%s execution_id=%s "
+            "credential_version=%s signin_outcome=%s signout_outcome=%s "
+            "overall_outcome=%s failure_code=%s stale=%s",
+            claimed.owner_id,
+            claimed.link_id,
+            claimed.execution_id,
+            claimed.credential_version,
+            result.signin_outcome,
+            result.signout_outcome,
+            result.overall_outcome,
+            result.failure_code,
+            str(is_stale).lower(),
+        )
+
+    return {
+        "execution_id": str(claimed.execution_id),
+        "link_id": str(claimed.link_id),
+        "signin_outcome": result.signin_outcome,
+        "signout_outcome": result.signout_outcome,
+        "overall_outcome": result.overall_outcome,
+        "failure_code": result.failure_code,
+        "stale_credential_result": str(is_stale).lower(),
+    }
+
+
+def _make_manual_pre_signin_check(
+    claimed: _ClaimedManualTest,
+) -> Callable[[], str | None]:
+    def _check() -> str | None:
+        return _revalidate_manual_before_signin(claimed)
+
+    return _check
+
+
+def process_manual_mega_tests(
+    *,
+    private_key_b64: str,
+    adapter: MegaProviderAdapter | None = None,
+    link_id: uuid.UUID | None = None,
+    now_utc: datetime | None = None,
+    reconcile_stale_seconds: int = 900,
+) -> ManualTestWorkerSummary:
+    """Reconcile stale running executions and execute queued simulated manual tests."""
+    _ensure_simulated_scheduling_worker_only()
+    validate_private_key_config(private_key_b64)
+    _validate_max_age_seconds(reconcile_stale_seconds, name="reconcile_stale_seconds")
+    effective_now = _resolve_now_utc(now_utc)
+    resolved_adapter = get_mega_provider_adapter() if adapter is None else adapter
+
+    reconciled_stale = reconcile_stale_executions(
+        now_utc=effective_now,
+        max_age_seconds=reconcile_stale_seconds,
+        link_id=link_id,
+    )
+
+    outcomes: list[dict[str, str]] = []
+    processed = 0
+    cancelled = 0
+
+    while True:
+        claimed, preclaim_cancelled = _claim_next_queued_manual_test(
+            effective_now=effective_now,
+            link_id=link_id,
+            outcomes=outcomes,
+        )
+        cancelled += preclaim_cancelled
+        if claimed is None:
+            break
+
+        result = run_credential_auth_cycle(
+            ciphertext=claimed.ciphertext,
+            private_key_b64=private_key_b64,
+            expected_owner_id=claimed.owner_id,
+            expected_link_id=claimed.link_id,
+            expected_credential_version=claimed.credential_version,
+            expected_key_version=claimed.key_version,
+            expected_account_identifier=claimed.normalized_identifier,
+            adapter=resolved_adapter,
+            pre_signin_check=_make_manual_pre_signin_check(claimed),
+        )
+        persist_now = effective_now if now_utc is not None else timezone.now()
+        outcome_record = _persist_manual_test_result(
+            claimed,
+            result,
+            persist_now=persist_now,
+        )
+        if outcome_record is not None:
+            outcomes.append(outcome_record)
+            if result.cancelled:
+                cancelled += 1
+            else:
+                processed += 1
+
+    return {
+        "reconciled_stale": reconciled_stale,
         "processed": processed,
         "cancelled": cancelled,
         "outcomes": outcomes,
