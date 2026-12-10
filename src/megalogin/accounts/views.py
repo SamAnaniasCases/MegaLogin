@@ -29,7 +29,7 @@ from megalogin.accounts.throttling import (
     record_login_failure,
 )
 from megalogin.activity.models import Execution, Schedule
-from megalogin.activity.services import latest_scheduled_executions_by_link_id
+from megalogin.activity.services import latest_executions_by_link_id
 from megalogin.mega.models import MegaLink, MegaVerificationAttempt
 from megalogin.mega.services import list_owner_mega_links_for_dashboard
 
@@ -47,6 +47,10 @@ MEGA_STATUS_MESSAGES: dict[str, str] = {
         "Live MEGA execution remains off pending policy confirmation (V-03)."
     ),
     "schedule_disabled": "Monthly schedule paused. Preferred day and time zone were kept, and the next planned run was cleared.",
+    "manual_test_queued": (
+        "Manual test requested. Run the manual test worker (run_manual_mega_tests) "
+        "to check sign-in and immediate sign-out without changing your monthly schedule."
+    ),
 }
 
 _OPEN_SESSION_WARNING_MESSAGE = (
@@ -61,6 +65,15 @@ _EXEC_OPEN_SESSION_WARNING_MESSAGE = (
 )
 _EXEC_STALE_CREDENTIAL_NOTICE = (
     "This scheduled run result was for an older credential version and does not cover "
+    "the current credentials."
+)
+_MANUAL_OPEN_SESSION_WARNING_MESSAGE = (
+    "A MEGA session may still be open because immediate session closure was not "
+    "confirmed during this manual test. Review your active sessions in MEGA "
+    "directly before re-enabling automation."
+)
+_MANUAL_STALE_CREDENTIAL_NOTICE = (
+    "This manual test result was for an older credential version and does not cover "
     "the current credentials."
 )
 _AUTOMATION_PAUSED_SUFFIX = (
@@ -101,6 +114,47 @@ _PAUSE_REASONS_BY_CODE: dict[str, str] = {
     "credential_binding_mismatch": (
         "Paused because stored credentials could not be checked safely. "
         "Update credentials and verify the account before re-enabling."
+    ),
+}
+_MANUAL_PAUSE_REASONS_BY_CODE: dict[str, str] = {
+    "worker_interrupted": (
+        "Paused because the previous manual test was interrupted before finishing, "
+        "leaving session state unconfirmed. Review active MEGA sessions directly "
+        "before re-enabling."
+    ),
+    "mfa_required": (
+        "Paused because MEGA requested an additional authentication challenge (MFA) "
+        "during the previous manual test. Sign in directly through MEGA and "
+        "reverify the account before re-enabling."
+    ),
+    "signout_failed": (
+        "Paused because immediate sign-out failed after sign-in during the previous "
+        "manual test, so a MEGA session may still be open. Review active MEGA "
+        "sessions directly before re-enabling."
+    ),
+    "signout_unconfirmed": (
+        "Paused because immediate session closure could not be confirmed after "
+        "sign-in during the previous manual test, so a MEGA session may still be "
+        "open. Review active MEGA sessions directly before re-enabling."
+    ),
+    "invalid_credentials": (
+        "Paused because MEGA rejected the stored credentials during the previous "
+        "manual test. Update credentials and verify the account before re-enabling."
+    ),
+    "account_mismatch": (
+        "Paused because sign-in during the previous manual test did not confirm the "
+        "expected MEGA account identifier. Update credentials and verify the "
+        "account before re-enabling."
+    ),
+    "credential_decryption_failed": (
+        "Paused because stored credentials could not be checked safely during the "
+        "previous manual test. Update credentials and verify the account before "
+        "re-enabling."
+    ),
+    "credential_binding_mismatch": (
+        "Paused because stored credentials could not be checked safely during the "
+        "previous manual test. Update credentials and verify the account before "
+        "re-enabling."
     ),
 }
 _VERIFICATION_INVALIDATING_PAUSE_CODES = frozenset(
@@ -184,6 +238,75 @@ _EXEC_FAILURE_GUIDANCE: dict[str, tuple[str, str, str, bool]] = {
         False,
     ),
 }
+_MANUAL_CANCEL_REASONS: dict[str, str] = {
+    "credentials_superseded": (
+        "Previous manual test was cancelled before contacting MEGA because "
+        "credentials were updated."
+    ),
+    "verification_required": (
+        "Previous manual test was cancelled before contacting MEGA because "
+        "current credentials must be verified first."
+    ),
+    "eligibility_missing": (
+        "Previous manual test was cancelled before contacting MEGA because "
+        "account eligibility confirmation was missing."
+    ),
+    "link_removed": (
+        "Previous manual test was cancelled before contacting MEGA because "
+        "the link was removed."
+    ),
+    "claim_lost": "Previous manual test was cancelled before contacting MEGA.",
+}
+_MANUAL_FAILURE_GUIDANCE: dict[str, tuple[str, str, str, bool]] = {
+    "invalid_credentials": (
+        "Credentials rejected",
+        (
+            "MEGA rejected these credentials during the manual test. Update "
+            "credentials for this account and verify again before running another "
+            "test or re-enabling your monthly schedule."
+        ),
+        "danger",
+        False,
+    ),
+    "provider_error": (
+        "Temporary service error",
+        (
+            "MEGA returned a temporary service error before the manual test "
+            "completed. A manual test does not change your monthly schedule; try "
+            "again later or sign in directly through MEGA."
+        ),
+        "warning",
+        True,
+    ),
+    "network_error": (
+        "Network error",
+        (
+            "A network error interrupted the manual test before it completed. A "
+            "manual test does not change your monthly schedule; try again later or "
+            "sign in directly through MEGA."
+        ),
+        "warning",
+        True,
+    ),
+    "credential_decryption_failed": (
+        "Credential check failed",
+        (
+            "Stored credentials could not be checked safely during the manual test. "
+            "Update credentials for this account and verify again."
+        ),
+        "danger",
+        False,
+    ),
+    "credential_binding_mismatch": (
+        "Credential check failed",
+        (
+            "Stored credentials could not be checked safely during the manual test. "
+            "Update credentials for this account and verify again."
+        ),
+        "danger",
+        False,
+    ),
+}
 _SIGNIN_OUTCOME_LABELS: dict[str, str] = {
     MegaVerificationAttempt.SIGNIN_NOT_ATTEMPTED: "Not attempted",
     MegaVerificationAttempt.SIGNIN_CONFIRMED: "Confirmed",
@@ -237,6 +360,22 @@ class MegaLinkDisplayEntry:
     exec_show_manual_mega_link: bool = False
     exec_timestamp_text: str = ""
     exec_period: str = ""
+    latest_manual_test: Execution | None = None
+    show_test_now_button: bool = False
+    test_now_disabled: bool = False
+    test_now_button_label: str = "Test now"
+    verify_button_disabled: bool = False
+    manual_status_label: str = ""
+    manual_outcome_label: str = ""
+    manual_signin_label: str = ""
+    manual_signout_label: str = ""
+    manual_guidance_message: str = ""
+    manual_alert_level: str = "info"
+    manual_open_session_warning: bool = False
+    manual_open_session_warning_message: str = ""
+    manual_stale_notice: str = ""
+    manual_show_manual_mega_link: bool = False
+    manual_timestamp_text: str = ""
 
 
 @dataclass(frozen=True)
@@ -269,6 +408,21 @@ class _ExecutionDisplay:
     exec_show_manual_mega_link: bool
     exec_timestamp_text: str
     exec_period: str
+
+
+@dataclass(frozen=True)
+class _ManualTestDisplay:
+    manual_status_label: str
+    manual_outcome_label: str
+    manual_signin_label: str
+    manual_signout_label: str
+    manual_guidance_message: str
+    manual_alert_level: str
+    manual_open_session_warning: bool
+    manual_open_session_warning_message: str
+    manual_stale_notice: str
+    manual_show_manual_mega_link: bool
+    manual_timestamp_text: str
 
 
 def _format_utc_offset(local_dt: datetime) -> str:
@@ -381,6 +535,7 @@ def _is_stale_credential_result(
 def _build_automation_guidance_message(
     link: MegaLink,
     latest_execution: Execution | None,
+    latest_manual_test: Execution | None = None,
 ) -> str:
     """Return owner guidance aligned to the link's automation and pause state."""
     state = link.automation_state
@@ -391,7 +546,7 @@ def _build_automation_guidance_message(
             "Live MEGA execution remains off in Phase 5; for now, sign in to MEGA manually."
         )
     if state == MegaLink.AUTOMATION_PAUSED:
-        reason = _resolve_pause_reason(link, latest_execution)
+        reason = _resolve_pause_reason(link, latest_execution, latest_manual_test)
         return f"{reason} {_AUTOMATION_PAUSED_SUFFIX}"
     if state == MegaLink.AUTOMATION_SCHEDULED:
         return (
@@ -413,17 +568,59 @@ def _build_automation_guidance_message(
     )
 
 
+def _execution_sort_key(execution: Execution) -> tuple[datetime, int]:
+    ts = execution.finished_at or execution.claimed_at or execution.created_at
+    if ts is None:
+        ts = datetime.min.replace(tzinfo=dt_timezone.utc)
+    kind_priority = 1 if execution.kind == Execution.KIND_SCHEDULED else 0
+    return (ts, kind_priority)
+
+
+def _is_pause_causing_execution(execution: Execution) -> bool:
+    return (
+        execution.failure_code in _PAUSE_REASONS_BY_CODE
+        or execution.signin_outcome == Execution.SIGNIN_AUTH_REQUIRED
+        or execution.signout_outcome
+        in (Execution.SIGNOUT_FAILED, Execution.SIGNOUT_UNCONFIRMED)
+    )
+
+
+def _pick_pause_causal_execution(
+    latest_execution: Execution | None,
+    latest_manual_test: Execution | None,
+) -> Execution | None:
+    completed = [
+        ex
+        for ex in (latest_execution, latest_manual_test)
+        if ex is not None and ex.status == Execution.STATUS_COMPLETED
+    ]
+    if not completed:
+        return None
+    pause_causing = [ex for ex in completed if _is_pause_causing_execution(ex)]
+    candidates = pause_causing or completed
+    return max(candidates, key=_execution_sort_key)
+
+
 def _resolve_pause_reason(
     link: MegaLink,
     latest_execution: Execution | None,
+    latest_manual_test: Execution | None = None,
 ) -> str:
     is_currently_verified = (
         link.verification_state == MegaLink.VERIFICATION_VERIFIED
         and link.verified_credential_version == link.current_credential_version
     )
-    if latest_execution is not None:
-        code = latest_execution.failure_code
-        signout = latest_execution.signout_outcome
+    causal_execution = _pick_pause_causal_execution(
+        latest_execution,
+        latest_manual_test,
+    )
+    if causal_execution is not None:
+        is_manual = causal_execution.kind == Execution.KIND_MANUAL_TEST
+        reasons_by_code = (
+            _MANUAL_PAUSE_REASONS_BY_CODE if is_manual else _PAUSE_REASONS_BY_CODE
+        )
+        code = causal_execution.failure_code
+        signout = causal_execution.signout_outcome
         if (
             not is_currently_verified
             and code == "account_mismatch"
@@ -433,30 +630,42 @@ def _resolve_pause_reason(
                 Execution.SIGNOUT_UNCONFIRMED,
             )
         ):
+            if is_manual:
+                return (
+                    "Paused because sign-in during the previous manual test did not "
+                    "confirm the expected MEGA account identifier and session closure "
+                    "was not confirmed. Review active MEGA sessions directly, update "
+                    "credentials, and verify the account before re-enabling."
+                )
             return (
                 "Paused because sign-in did not confirm the expected MEGA account "
                 "identifier and session closure was not confirmed. Review active "
                 "MEGA sessions directly, update credentials, and verify the account "
                 "before re-enabling."
             )
-        if code in _PAUSE_REASONS_BY_CODE and (
+        if code in reasons_by_code and (
             not is_currently_verified
             or code not in _VERIFICATION_INVALIDATING_PAUSE_CODES
         ):
-            return _PAUSE_REASONS_BY_CODE[code]
+            return reasons_by_code[code]
         if (
             not is_currently_verified
-            and latest_execution.signin_outcome == Execution.SIGNIN_AUTH_REQUIRED
+            and causal_execution.signin_outcome == Execution.SIGNIN_AUTH_REQUIRED
         ):
-            return _PAUSE_REASONS_BY_CODE["mfa_required"]
+            return reasons_by_code["mfa_required"]
         if signout == Execution.SIGNOUT_FAILED:
-            return _PAUSE_REASONS_BY_CODE["signout_failed"]
+            return reasons_by_code["signout_failed"]
         if signout == Execution.SIGNOUT_UNCONFIRMED:
-            return _PAUSE_REASONS_BY_CODE["signout_unconfirmed"]
+            return reasons_by_code["signout_unconfirmed"]
         if is_currently_verified and (
             code in _VERIFICATION_INVALIDATING_PAUSE_CODES
-            or latest_execution.signin_outcome == Execution.SIGNIN_AUTH_REQUIRED
+            or causal_execution.signin_outcome == Execution.SIGNIN_AUTH_REQUIRED
         ):
+            if is_manual:
+                return (
+                    "Paused after the previous manual test, though current credentials "
+                    "are now verified. Re-enable the schedule when ready."
+                )
             return (
                 "Paused after the previous scheduled run, though current credentials "
                 "are now verified. Re-enable the schedule when ready."
@@ -468,6 +677,14 @@ def _resolve_pause_reason(
         return (
             "Paused because credentials require verification. "
             "Update credentials and verify the account before re-enabling."
+        )
+    if (
+        causal_execution is not None
+        and causal_execution.kind == Execution.KIND_MANUAL_TEST
+    ):
+        return (
+            "Paused after an adverse or unconfirmed manual test outcome. "
+            "Review active MEGA sessions directly before re-enabling."
         )
     return (
         "Paused after an adverse or unconfirmed scheduled run outcome. "
@@ -811,6 +1028,35 @@ def _classify_execution_outcome(
     )
 
 
+def _format_execution_timestamp(
+    execution: Execution,
+    schedule: Schedule | None,
+) -> str:
+    exec_timestamp = (
+        execution.finished_at or execution.claimed_at or execution.created_at
+    )
+    if exec_timestamp is None:
+        return ""
+    if schedule is not None:
+        local_exec, utc_exec = format_schedule_instant(
+            exec_timestamp,
+            schedule.time_zone,
+        )
+        return f"{local_exec} · {utc_exec}"
+    return exec_timestamp.astimezone(dt_timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+
+
+def _has_open_session_warning(execution: Execution) -> bool:
+    return execution.signout_outcome in (
+        Execution.SIGNOUT_FAILED,
+        Execution.SIGNOUT_UNCONFIRMED,
+    ) or execution.failure_code in (
+        "signout_failed",
+        "signout_unconfirmed",
+        "worker_interrupted",
+    )
+
+
 def _build_execution_display(
     link: MegaLink,
     schedule: Schedule | None,
@@ -838,23 +1084,7 @@ def _build_execution_display(
     signout_label = _SIGNOUT_OUTCOME_LABELS.get(
         latest_execution.signout_outcome, "Unconfirmed"
     )
-    exec_timestamp = (
-        latest_execution.finished_at
-        or latest_execution.claimed_at
-        or latest_execution.created_at
-    )
-    if exec_timestamp is None:
-        exec_timestamp_text = ""
-    elif schedule is not None:
-        local_exec, utc_exec = format_schedule_instant(
-            exec_timestamp,
-            schedule.time_zone,
-        )
-        exec_timestamp_text = f"{local_exec} · {utc_exec}"
-    else:
-        exec_timestamp_text = exec_timestamp.astimezone(dt_timezone.utc).strftime(
-            "%Y-%m-%d %H:%M UTC"
-        )
+    exec_timestamp_text = _format_execution_timestamp(latest_execution, schedule)
 
     is_stale_result = _is_stale_credential_result(
         stale_flag=latest_execution.stale_credential_result,
@@ -864,14 +1094,7 @@ def _build_execution_display(
         current_credential_version=link.current_credential_version,
     )
     stale_notice = _EXEC_STALE_CREDENTIAL_NOTICE if is_stale_result else ""
-    open_session_warning = latest_execution.signout_outcome in (
-        Execution.SIGNOUT_FAILED,
-        Execution.SIGNOUT_UNCONFIRMED,
-    ) or latest_execution.failure_code in (
-        "signout_failed",
-        "signout_unconfirmed",
-        "worker_interrupted",
-    )
+    open_session_warning = _has_open_session_warning(latest_execution)
     open_session_warning_message = (
         _EXEC_OPEN_SESSION_WARNING_MESSAGE if open_session_warning else ""
     )
@@ -899,11 +1122,215 @@ def _build_execution_display(
     )
 
 
+def _classify_manual_test_outcome(
+    latest_manual_test: Execution,
+    *,
+    is_stale_result: bool,
+    open_session_warning: bool,
+) -> tuple[str, str, str, str, bool]:
+    """Return (status_label, outcome_label, guidance, alert_level, show_manual_link)."""
+    version = latest_manual_test.credential_version
+    status = latest_manual_test.status
+    outcome = latest_manual_test.overall_outcome
+    failure_code = latest_manual_test.failure_code
+
+    if status == Execution.STATUS_QUEUED:
+        return (
+            "Manual test queued",
+            "Queued",
+            (
+                f"Waiting for the manual test worker to test credential version "
+                f"{version} (MEGA_MODE=simulated). Live MEGA remains off in Phase 5, "
+                "and a manual test does not change your monthly schedule."
+            ),
+            "info",
+            False,
+        )
+    if status == Execution.STATUS_RUNNING:
+        return (
+            "Manual test in progress",
+            "In progress",
+            (
+                f"The manual test worker is running a simulated sign-in and immediate "
+                f"sign-out test for credential version {version} "
+                "(MEGA_MODE=simulated, zero live MEGA calls). Live MEGA remains off in "
+                "Phase 5, and a manual test does not change your monthly schedule."
+            ),
+            "info",
+            False,
+        )
+    if status == Execution.STATUS_CANCELLED or outcome == Execution.OUTCOME_CANCELLED:
+        return (
+            "Cancelled",
+            "Cancelled",
+            _MANUAL_CANCEL_REASONS.get(
+                failure_code,
+                "Previous manual test was cancelled before contacting MEGA.",
+            ),
+            "info",
+            False,
+        )
+    if outcome == Execution.OUTCOME_SUCCESSFUL:
+        if is_stale_result:
+            return ("Superseded", "Superseded", "", "info", False)
+        return (
+            "Manual test successful",
+            "Successful",
+            (
+                f"Simulated sign-in and immediate sign-out succeeded for credential "
+                f"version {version} (MEGA_MODE=simulated). Live MEGA remains disabled "
+                "in Phase 5; a manual test does not prove MEGA inactivity credit or "
+                "change your monthly schedule."
+            ),
+            "success",
+            False,
+        )
+    if failure_code == "account_mismatch":
+        if latest_manual_test.signout_outcome == Execution.SIGNOUT_CONFIRMED:
+            guidance = (
+                "Sign-in did not confirm the expected MEGA account identifier, so the "
+                "manual test failed and the opened session was closed. Update "
+                "credentials and verify the account again."
+            )
+        else:
+            guidance = (
+                "Sign-in did not confirm the expected MEGA account identifier, so the "
+                "manual test failed. Review active MEGA sessions directly, update "
+                "credentials, and verify the account again."
+            )
+        return (
+            "Account mismatch",
+            "Failed",
+            guidance,
+            "warning" if open_session_warning else "danger",
+            open_session_warning,
+        )
+    if failure_code == "worker_interrupted":
+        return (
+            "Outcome unconfirmed",
+            "Unconfirmed",
+            (
+                "The previous manual test was interrupted before finishing, leaving "
+                "session state uncertain. It was not automatically replayed; review "
+                "active MEGA sessions directly."
+            ),
+            "warning",
+            True,
+        )
+    if open_session_warning:
+        return (
+            "Session closure not confirmed",
+            "Partial" if outcome == Execution.OUTCOME_PARTIAL else "Unconfirmed",
+            _MANUAL_OPEN_SESSION_WARNING_MESSAGE,
+            "warning",
+            True,
+        )
+    if (
+        failure_code == "mfa_required"
+        or latest_manual_test.signin_outcome == Execution.SIGNIN_AUTH_REQUIRED
+    ):
+        return (
+            "MFA or challenge required",
+            "Failed",
+            (
+                "MEGA requested an additional authentication challenge (such as "
+                "two-factor authentication) during the manual test. MegaLogin does "
+                "not store MFA codes or authenticator seeds. Sign in directly through "
+                "MEGA instead."
+            ),
+            "warning",
+            True,
+        )
+    if failure_code in _MANUAL_FAILURE_GUIDANCE:
+        label, guidance, level, show_link = _MANUAL_FAILURE_GUIDANCE[failure_code]
+        return label, "Failed", guidance, level, show_link
+
+    fallback_outcome = (
+        "Failed"
+        if outcome == Execution.OUTCOME_FAILED
+        else ("Partial" if outcome == Execution.OUTCOME_PARTIAL else "Unconfirmed")
+    )
+    return (
+        "Outcome unconfirmed",
+        fallback_outcome,
+        (
+            "The manual test ended with an unknown or unconfirmed outcome. "
+            "Do not assume MEGA received activity—sign in directly through MEGA if needed."
+        ),
+        "warning",
+        True,
+    )
+
+
+def _build_manual_test_display(
+    link: MegaLink,
+    schedule: Schedule | None,
+    latest_manual_test: Execution | None,
+) -> _ManualTestDisplay:
+    if latest_manual_test is None:
+        return _ManualTestDisplay(
+            manual_status_label="",
+            manual_outcome_label="",
+            manual_signin_label="",
+            manual_signout_label="",
+            manual_guidance_message="",
+            manual_alert_level="info",
+            manual_open_session_warning=False,
+            manual_open_session_warning_message="",
+            manual_stale_notice="",
+            manual_show_manual_mega_link=False,
+            manual_timestamp_text="",
+        )
+
+    signin_label = _SIGNIN_OUTCOME_LABELS.get(
+        latest_manual_test.signin_outcome, "Unknown"
+    )
+    signout_label = _SIGNOUT_OUTCOME_LABELS.get(
+        latest_manual_test.signout_outcome, "Unconfirmed"
+    )
+    manual_timestamp_text = _format_execution_timestamp(latest_manual_test, schedule)
+
+    is_stale_result = _is_stale_credential_result(
+        stale_flag=latest_manual_test.stale_credential_result,
+        status=latest_manual_test.status,
+        completed_status=Execution.STATUS_COMPLETED,
+        credential_version=latest_manual_test.credential_version,
+        current_credential_version=link.current_credential_version,
+    )
+    stale_notice = _MANUAL_STALE_CREDENTIAL_NOTICE if is_stale_result else ""
+    open_session_warning = _has_open_session_warning(latest_manual_test)
+    open_session_warning_message = (
+        _MANUAL_OPEN_SESSION_WARNING_MESSAGE if open_session_warning else ""
+    )
+
+    status_label, outcome_label, guidance, alert_level, show_manual_link = (
+        _classify_manual_test_outcome(
+            latest_manual_test,
+            is_stale_result=is_stale_result,
+            open_session_warning=open_session_warning,
+        )
+    )
+    return _ManualTestDisplay(
+        manual_status_label=status_label,
+        manual_outcome_label=outcome_label,
+        manual_signin_label=signin_label,
+        manual_signout_label=signout_label,
+        manual_guidance_message=guidance,
+        manual_alert_level=alert_level,
+        manual_open_session_warning=open_session_warning,
+        manual_open_session_warning_message=open_session_warning_message,
+        manual_stale_notice=stale_notice,
+        manual_show_manual_mega_link=show_manual_link,
+        manual_timestamp_text=manual_timestamp_text,
+    )
+
+
 def build_mega_link_display_entry(
     link: MegaLink,
     latest_attempt: MegaVerificationAttempt | None,
     schedule: Schedule | None = None,
     latest_execution: Execution | None = None,
+    latest_manual_test: Execution | None = None,
 ) -> MegaLinkDisplayEntry:
     (
         has_schedule,
@@ -915,6 +1342,34 @@ def build_mega_link_display_entry(
     ) = _build_schedule_display(link, schedule)
     verif = _build_verification_display(link, latest_attempt)
     exec_display = _build_execution_display(link, schedule, latest_execution)
+    manual_display = _build_manual_test_display(link, schedule, latest_manual_test)
+
+    is_currently_verified_and_eligible = (
+        link.eligibility_confirmed_at is not None
+        and link.verification_state == MegaLink.VERIFICATION_VERIFIED
+        and link.verified_at is not None
+        and link.verified_credential_version == link.current_credential_version
+    )
+    has_active_scheduled = link.automation_state == MegaLink.AUTOMATION_IN_PROGRESS or (
+        latest_execution is not None
+        and latest_execution.status
+        in (Execution.STATUS_QUEUED, Execution.STATUS_RUNNING)
+    )
+    has_active_manual_test = (
+        latest_manual_test is not None
+        and latest_manual_test.status
+        in (Execution.STATUS_QUEUED, Execution.STATUS_RUNNING)
+    )
+    show_test_now_button = is_currently_verified_and_eligible or has_active_manual_test
+    test_now_disabled = (
+        verif.has_active_attempt or has_active_scheduled or has_active_manual_test
+    )
+    test_now_button_label = (
+        "Manual test in progress" if has_active_manual_test else "Test now"
+    )
+    verify_button_disabled = (
+        verif.has_active_attempt or has_active_scheduled or has_active_manual_test
+    )
 
     return MegaLinkDisplayEntry(
         link=link,
@@ -939,7 +1394,7 @@ def build_mega_link_display_entry(
         schedule_detail_text=schedule_detail_text,
         last_successful_run_text=last_successful_run_text,
         automation_guidance_message=_build_automation_guidance_message(
-            link, latest_execution
+            link, latest_execution, latest_manual_test
         ),
         latest_execution=latest_execution,
         exec_status_label=exec_display.exec_status_label,
@@ -954,6 +1409,22 @@ def build_mega_link_display_entry(
         exec_show_manual_mega_link=exec_display.exec_show_manual_mega_link,
         exec_timestamp_text=exec_display.exec_timestamp_text,
         exec_period=exec_display.exec_period,
+        latest_manual_test=latest_manual_test,
+        show_test_now_button=show_test_now_button,
+        test_now_disabled=test_now_disabled,
+        test_now_button_label=test_now_button_label,
+        verify_button_disabled=verify_button_disabled,
+        manual_status_label=manual_display.manual_status_label,
+        manual_outcome_label=manual_display.manual_outcome_label,
+        manual_signin_label=manual_display.manual_signin_label,
+        manual_signout_label=manual_display.manual_signout_label,
+        manual_guidance_message=manual_display.manual_guidance_message,
+        manual_alert_level=manual_display.manual_alert_level,
+        manual_open_session_warning=manual_display.manual_open_session_warning,
+        manual_open_session_warning_message=manual_display.manual_open_session_warning_message,
+        manual_stale_notice=manual_display.manual_stale_notice,
+        manual_show_manual_mega_link=manual_display.manual_show_manual_mega_link,
+        manual_timestamp_text=manual_display.manual_timestamp_text,
     )
 
 
@@ -972,7 +1443,7 @@ def build_dashboard_context(
         else []
     )
     mega_links = [link for link, _, _ in link_rows]
-    latest_execs = latest_scheduled_executions_by_link_id(
+    latest_execs, latest_manual_tests = latest_executions_by_link_id(
         [link.pk for link in mega_links]
     )
     mega_link_entries = [
@@ -981,6 +1452,7 @@ def build_dashboard_context(
             latest_attempt,
             schedule,
             latest_execution=latest_execs.get(link.pk),
+            latest_manual_test=latest_manual_tests.get(link.pk),
         )
         for link, latest_attempt, schedule in link_rows
     ]
