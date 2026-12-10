@@ -963,6 +963,7 @@ def build_dashboard_context(
     owner: Owner | None = None,
     automation_error: str | None = None,
     verification_error: str | None = None,
+    manual_test_error: str | None = None,
 ) -> dict[str, Any]:
     current_owner = owner if owner is not None else Owner.get_current()
     link_rows = (
@@ -989,6 +990,7 @@ def build_dashboard_context(
         "mega_status_message": MEGA_STATUS_MESSAGES.get(mega_status_key),
         "automation_error": automation_error,
         "verification_error": verification_error,
+        "manual_test_error": manual_test_error,
         "mega_links": mega_links,
         "mega_link_entries": mega_link_entries,
     }
