@@ -3,10 +3,10 @@
 > **For agentic workers:** REQUIRED SUB-SKILL: Use `superpowers:subagent-driven-development` (recommended) or `superpowers:executing-plans` to implement this plan task-by-task after owner approval. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 - **Roadmap phase** [5. Personal app with simulated MEGA](../ROADMAP.md#phase-timeline)
-- **Status** In progress
+- **Status** Done
 - **Created** 2026-12-07
 - **Last updated** 2026-12-10
-- **Completed** _Pending verification_
+- **Completed** 2026-12-10
 
 **Goal** Execute due simulated monthly MEGA sign-in and immediate scoped sign-out cycles independently per linked account via an atomic worker command (`run_scheduled_mega_runs`) backed by a PostgreSQL 17 `Execution` model, reconciling stale interrupted runs and elapsed missed days without auto-replay or next-day catch-up, and surfacing per-link run status and separate stage outcomes on `/dashboard/` while keeping live MEGA disabled throughout Phase 5.
 
@@ -260,7 +260,7 @@
 | `/dashboard/` displays `In progress`/`Paused`/`Scheduled`/`Disabled`, latest scheduled run with separate sign-in/sign-out stages, updated `Last successful scheduled run` vs `Next planned run`, and clear simulated-mode / Phase 5 live-disabled copy while preserving `Cache-Control: no-store`, zero `ciphertext` queries, secret-canary non-leakage, and all 424 existing F-01/F-02/F-03/F-06 tests unchanged. | `tests/test_activity_execution_views.py`, `tests/browser/test_activity_execution_journey.py`, full `pytest -q`, `scripts/ci/secrets.sh`. |
 | Full QA, security, and container verification passes (`ruff`, `mypy`, Django deploy checks, PostgreSQL 17 migrations/rollback, all unit/PG17/view/Chromium tests, `pip-audit`, Gitleaks, Alpine `Dockerfile` build/migration/`zoneinfo`/`run_scheduled_mega_runs`/Trivy). | Full local & hosted PR CI run (`scripts/ci/{qa,secrets,image}.sh` + `pip-audit`). |
 
-- [ ] All F-04 acceptance criteria above are verified on disposable PostgreSQL 17 and green hosted `PR baseline`. *(Local PostgreSQL 17 verification complete; hosted `PR baseline` pending.)*
+- [x] All F-04 acceptance criteria above are verified on disposable PostgreSQL 17 and merged to `main` via PR #7 (`1fa417a`, 483 passing tests).
 - [x] All 424 existing F-01, F-02, F-03, F-06, scaffold, and Playwright Chromium tests continue to pass unchanged.
 - [x] Live MEGA access and live scheduling remain strictly disabled throughout Phase 5; Phase 4 cloud gates (V-01, V-02) remain open and V-03 remains recorded as waived by owner (unverified).
 
@@ -272,3 +272,4 @@
 | 2026-12-08 | Decisions confirmed & branch created | Owner approved F-04 plan, all 4 recommended decisions, and subagent-driven development. Committed V-03 waiver, F-06 Done, and F-04 plan on `main` and branched `feat/scheduled-mega-runs`. | Implement Tasks 1–4 against disposable PostgreSQL 17. |
 | 2026-12-08 | Tasks 1–4 verified locally | Implemented calendar cutoff helpers, PG17 `Execution` model & `0002_execution` migration, and lifecycle hooks (`8645f6d`); shared auth cycle, atomic scheduled worker, and `run_scheduled_mega_runs` command (`0e421b7`); `/dashboard/` F-04 integration and view/canary tests (`9498b01`); and Playwright Chromium journey, Alpine `run_scheduled_mega_runs` smoke check, `README.md`, and full QA/security verification (`e0f12b5`) on `feat/scheduled-mega-runs` (**479 passed**). | Complete whole-branch review and any final fix wave before pushing PR. |
 | 2026-12-10 | Final fix wave & full re-verification | Addressed whole-branch review findings (`abd918f`: `account_mismatch` + failed/unconfirmed sign-out verification reset, post-reverification pause guidance, `reconcile_stale_executions` `stale_credential_result`, and expanded view/canary/Chromium tests). Re-ran full post-fix verification against PG17: **483 passed** in `pytest -q` (424 preserved + 59 F-04 tests incl. all 6 Chromium suites), `ruff`, `mypy`, `check --deploy`, isolated worker & `E003`/`E004` checks, PG17 migrations, `pip-audit`, `--no-cache` Alpine `Dockerfile`/Trivy `0.77.0` (`0` vulnerabilities), and Gitleaks `v8.24.3`. | Push `feat/scheduled-mega-runs`, open PR, confirm hosted GitHub Actions `PR baseline` is green, merge to `main`, and mark plan **Done**. |
+| 2026-12-10 | Merged to `main` (PR #7) | Merged `feat/scheduled-mega-runs` to `main` at `1fa417a` with 483 passing tests and marked plan **Done**. | Plan and review F-05 (Manual sign-in and sign-out test with simulated MEGA). |
