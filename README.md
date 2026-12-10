@@ -104,7 +104,7 @@ uv run --locked python manage.py run_manual_mega_tests --settings=megalogin.conf
 uv run --locked python manage.py run_manual_mega_tests --settings=megalogin.config.worker --link-id="<uuid>" --scenario=confirmed
 ```
 
-`run_manual_mega_tests` leaves the monthly schedule's next planned run and last successful scheduled run unchanged, refuses to run outside `megalogin.config.worker` or when live MEGA or live scheduling is enabled, and keeps live MEGA disabled throughout Phase 5 (simulated success does not prove MEGA inactivity credit).
+`run_manual_mega_tests` leaves the monthly schedule's next planned run (on normal and transient-error runs) and last successful scheduled run unchanged (adverse or interrupted runs safely pause an enabled schedule without touching scheduled history), refuses to run outside `megalogin.config.worker` or when live MEGA or live scheduling is enabled, and keeps live MEGA disabled throughout Phase 5 (simulated success does not prove MEGA inactivity credit).
 
 ## Verify a pull request
 

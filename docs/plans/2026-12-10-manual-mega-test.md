@@ -114,7 +114,7 @@
   - `src/megalogin/activity/urls.py` & `src/megalogin/activity/views.py`:
     - `POST /mega/links/<uuid:link_id>/test/` -> `link_manual_test_view` (`name="mega_link_test"`, `@no_store`, `@owner_required`, `@require_POST`)
 
-- [ ] Write failing PostgreSQL 17 service and concurrency tests in `tests/test_activity_manual_test_services.py` covering:
+- [x] Write failing PostgreSQL 17 service and concurrency tests in `tests/test_activity_manual_test_services.py` covering:
   - Queueing a manual test on a verified, eligible link with (a) no `Schedule`, (b) disabled `Schedule`, (c) enabled `Schedule` -> creates `Execution(kind="manual_test", effective_local_period="", due_at=None, schedule_revision=None, credential_version=link.current_credential_version, status="queued", overall_outcome="pending")`, leaves `MegaLink.automation_state` and every `Schedule` field 100% unchanged, executes zero `ciphertext` queries, and emits sanitized `event=mega_manual_test_requested` log (zero email/password/keys/handles).
   - Queueing blocked (`ManualTestBlockedError`) for: unverified (`Pending verification`), `Authentication required`, stale verification version (`verified_credential_version != current_credential_version`), missing `eligibility_confirmed_at`, and non-owner/unknown `link_id` (`MegaLinkNotFoundError`).
   - Simulated-only fail-closed (`LiveMegaDisabledError`) when `MEGA_MODE != "simulated"`, `MEGA_LIVE_ENABLED=True`, or `MEGA_SCHEDULING_ENABLED=True` -> zero `Execution` rows created.
@@ -122,11 +122,11 @@
   - Existing reverse conflicts verified: active queued `manual_test` blocks `request_mega_link_verification` (`VerificationAlreadyInProgressError`), is cancelled by `update_mega_link_credentials` (`credentials_superseded`) and `remove_mega_link` (`link_removed`), and is NOT cancelled by `disable_mega_link_schedule`.
   - Concurrent duplicate queue race (`django_db(transaction=True)`, `ThreadPoolExecutor(max_workers=2)` + `threading.Barrier(2)`): exactly 1 call succeeds and 1 raises `ManualTestAlreadyInProgressError`, leaving exactly 1 `Execution` row in PostgreSQL 17.
   - `latest_executions_by_link_id` returns `(latest_scheduled, latest_manual_test)` across multiple links with mixed/multiple `scheduled` and `manual_test` rows in **1 single query** (`django_assert_num_queries(1)`), 0 queries when empty, and zero `ciphertext` queries; `list_owner_mega_links_for_dashboard` remains 3-tuples in 2 queries.
-- [ ] Run `uv run --locked pytest -q tests/test_activity_manual_test_services.py` and confirm failure.
-- [ ] Implement `request_manual_mega_test`, `latest_executions_by_link_id`, and `ManualTest*Error` in `src/megalogin/activity/services.py`, and add `link_manual_test_view` + `mega_link_test` URL in `src/megalogin/activity/views.py` and `src/megalogin/activity/urls.py` (with `manual_test_error` parameter added to `build_dashboard_context` in `accounts/views.py` so `409` responses render cleanly).
-- [ ] Run `uv run --locked python manage.py makemigrations --check --dry-run` (confirming zero migrations needed), `uv run --locked pytest -q tests/test_activity_manual_test_services.py tests/test_activity_execution_models.py tests/test_activity_schedule_services.py tests/test_mega_models_services.py`, `uv run --locked ruff check .`, and `uv run --locked mypy src manage.py`. Expected: all pass with zero errors.
+- [x] Run `uv run --locked pytest -q tests/test_activity_manual_test_services.py` and confirm failure.
+- [x] Implement `request_manual_mega_test`, `latest_executions_by_link_id`, and `ManualTest*Error` in `src/megalogin/activity/services.py`, and add `link_manual_test_view` + `mega_link_test` URL in `src/megalogin/activity/views.py` and `src/megalogin/activity/urls.py` (with `manual_test_error` parameter added to `build_dashboard_context` in `accounts/views.py` so `409` responses render cleanly).
+- [x] Run `uv run --locked python manage.py makemigrations --check --dry-run` (confirming zero migrations needed), `uv run --locked pytest -q tests/test_activity_manual_test_services.py tests/test_activity_execution_models.py tests/test_activity_schedule_services.py tests/test_mega_models_services.py`, `uv run --locked ruff check .`, and `uv run --locked mypy src manage.py`. Expected: all pass with zero errors.
 
-**Evidence** _Pending implementation._
+**Evidence** Implemented at commit `6e7ba1d` on `feat/manual-mega-test` and approved by `pro` reviewer (`637de419`). Verified on disposable PostgreSQL 17: `makemigrations --check --dry-run` -> `No changes detected`; `.venv\Scripts\pytest.exe -q tests/test_activity_manual_test_services.py tests/test_activity_execution_models.py tests/test_activity_schedule_services.py tests/test_mega_models_services.py` -> `35 passed in 15.98s`; `ruff check .` -> `All checks passed!`; `mypy src manage.py` -> `Success: no issues found in 56 source files`.
 
 ### Task 2 · Atomic manual-test worker engine, stale manual-test reconciliation, and `run_manual_mega_tests` command
 
@@ -142,7 +142,7 @@
   - `src/megalogin/activity/management/commands/run_manual_mega_tests.py`:
     - `python manage.py run_manual_mega_tests --settings=megalogin.config.worker [--link-id UUID] [--scenario SCENARIO] [--reconcile-stale-seconds N]`
 
-- [ ] Write failing PostgreSQL 17 integration, concurrency, crash-boundary, mid-flight, and CLI tests in `tests/test_activity_manual_test_worker.py` covering:
+- [x] Write failing PostgreSQL 17 integration, concurrency, crash-boundary, mid-flight, and CLI tests in `tests/test_activity_manual_test_worker.py` covering:
   - Startup fail-closed checks: invalid/missing `CREDENTIAL_PRIVATE_KEY` (no key echo), `MEGA_MODE != "simulated"`, `MEGA_LIVE_ENABLED=True`, `MEGA_SCHEDULING_ENABLED=True`, negative `reconcile_stale_seconds`, naive `now_utc` -> zero DB mutations, zero adapter calls.
   - Confirmed manual test execution on (a) verified link with no `Schedule`, (b) verified link with disabled `Schedule`, (c) verified link with enabled `Schedule` (with existing `next_due_at`, `effective_local_period`, `last_attempted_local_period`, `last_successful_scheduled_run_at`): creates/completes `Execution(kind="manual_test", confirmed/confirmed/successful)`, closes opened session (`adapter.open_sessions == frozenset()`), and leaves EVERY `Schedule` field (`next_due_at`, `effective_local_period`, `last_attempted_local_period`, `last_successful_scheduled_run_at`, `is_enabled`, `schedule_revision`) and `MegaLink.automation_state` **100% unchanged**; confirms that a subsequent due `process_scheduled_mega_runs` on the same month still executes normally!
   - Never executes or claims `scheduled` executions (leaves queued `scheduled` rows untouched) and skips links with an active `MegaVerificationAttempt`.
@@ -160,11 +160,11 @@
   - Concurrent manual-test workers (`ThreadPoolExecutor` + `threading.Barrier(2)`): two simultaneous `process_manual_mega_tests` invocations on the same queued manual test invoke `adapter.sign_in` **exactly once**, and a follow-up invocation processes `0`.
   - Multi-link independence: single worker run across multiple links with distinct scenarios (success, MFA, signout_unconfirmed, provider_error, unqueued link) isolates every link's state and schedules.
   - Management command & isolated worker subprocess CLI: `run_manual_mega_tests` rejects `PROCESS_ROLE="web"`, `MEGA_MODE="live"`, `MEGA_LIVE_ENABLED=True`, `MEGA_SCHEDULING_ENABLED=True`, invalid `--link-id`, negative `--reconcile-stale-seconds`; isolated subprocess using `megalogin.config.worker` (without `CREDENTIAL_PUBLIC_KEY`) executes queued manual test cleanly and leaks zero emails, passwords, private keys, or `sim-sess-` handles in stdout/stderr.
-- [ ] Run `uv run --locked pytest -q tests/test_activity_manual_test_worker.py` and confirm failure.
-- [ ] Update `src/megalogin/activity/worker_service.py` (`reconcile_stale_executions` + `process_manual_mega_tests`) and create `src/megalogin/activity/management/commands/run_manual_mega_tests.py`.
-- [ ] Run `uv run --locked pytest -q tests/test_activity_manual_test_worker.py tests/test_activity_execution_worker.py tests/test_mega_verification_worker.py tests/test_activity_manual_test_services.py`, `uv run --locked ruff check .`, and `uv run --locked mypy src manage.py`. Expected: all pass with zero errors.
+- [x] Run `uv run --locked pytest -q tests/test_activity_manual_test_worker.py` and confirm failure.
+- [x] Update `src/megalogin/activity/worker_service.py` (`reconcile_stale_executions` + `process_manual_mega_tests`) and create `src/megalogin/activity/management/commands/run_manual_mega_tests.py`.
+- [x] Run `uv run --locked pytest -q tests/test_activity_manual_test_worker.py tests/test_activity_execution_worker.py tests/test_mega_verification_worker.py tests/test_activity_manual_test_services.py`, `uv run --locked ruff check .`, and `uv run --locked mypy src manage.py`. Expected: all pass with zero errors.
 
-**Evidence** _Pending implementation._
+**Evidence** Implemented at commit `797e90c` on `feat/manual-mega-test` and approved by `pro` reviewer (`c50aedf5`). Verified on disposable PostgreSQL 17: `makemigrations --check --dry-run` -> `No changes detected`; `.venv\Scripts\pytest.exe -q tests/test_activity_manual_test_worker.py tests/test_activity_execution_worker.py tests/test_mega_verification_worker.py tests/test_activity_manual_test_services.py` -> `105 passed in 67.01s`; `ruff check .` -> `All checks passed!`; `mypy src manage.py` -> `Success: no issues found in 56 source files`.
 
 ### Task 3 · `/dashboard/` F-05 `Test now` controls and `Latest manual test` outcome integration + web and secret-canary tests
 
@@ -180,7 +180,7 @@
     - Renders **Test now** (`POST {% url 'mega_link_test' link.pk %}`) ONLY on verified, eligible links (or links with an active manual test); disabled (`Manual test in progress` when a manual test is queued/running; `Test now` disabled when a scheduled run or verification is active); hidden on unverified / `Authentication required` links so `card.lower().count("disabled") == 1` stays intact.
     - Conditionally renders `<dt class="col-sm-4">Latest manual test</dt>` ONLY when `entry.latest_manual_test` is not `None`, separately from `Latest scheduled run` and `Latest verification`, showing outcome label/badge, timestamp, `Manual test · MEGA_MODE=simulated`, separate `Sign-in: ... · Sign-out: ...` stage line, stale notice, open-session `role="alert"` warning, plain-language guidance (never echoing raw `failure_code`, clearly noting simulated mode, Phase 5 live-disabled status, unverified inactivity credit, and unchanged monthly schedule), and manual MEGA sign-in link (`rel="noopener noreferrer"`) when owner action is needed.
 
-- [ ] Write failing web tests in `tests/test_activity_manual_test_views.py` covering:
+- [x] Write failing web tests in `tests/test_activity_manual_test_views.py` covering:
   - Anonymous (`302 /login/` + `no-store`) and authenticated non-owner / non-owner superuser (`403 "Access denied."` + `no-store`) on `GET` and `POST` `/mega/links/<uuid>/test/` (existing & missing UUID) -> zero `Execution` rows created, zero private data leaked.
   - CSRF enforcement (`403`), `GET` rejected (`405` + `no-store`), unknown `link_id` (`404`).
   - `POST /mega/links/<uuid>/test/` returns `409 Conflict` (`no-store`, `role="alert"`) for: unverified (`Pending verification`), `Authentication required`, `MEGA_LIVE_ENABLED=True`, `MEGA_SCHEDULING_ENABLED=True`, overlapping queued/running scheduled run (explaining scheduled run is in progress), overlapping queued/running manual test, and overlapping queued/running verification attempt.
@@ -189,11 +189,11 @@
   - Rendering of every `Latest manual test` outcome (`Queued`, `In progress`, `Successful`, `Partial`, `Unconfirmed`, `Failed`, `Cancelled`, `Superseded` after credential rotation, `worker_interrupted`, `account_mismatch` with confirmed vs unconfirmed sign-out, `mfa_required`, `invalid_credentials`, `provider_error`, `network_error`, `unknown_error`, crypto errors, and unmapped `failure_code` canary non-leakage), alongside simultaneous `Latest scheduled run` and `Latest verification` rows on the same card without conflating them.
   - Button visibility/state matrix: `Test now` enabled on verified idle link (scheduled or disabled), disabled on verified link with active scheduled run/verification, `Manual test in progress` disabled while manual test queued/running, hidden on unverified/`Authentication required` links (`card.count("Pending verification") == 1`, `card.lower().count("disabled") == 1`).
   - Secret-canary non-leakage across `POST /test/`, worker execution of all scenarios + interrupted, and `/dashboard/` across HTML, HTTP headers, redirect `Location`, `Execution` DB rows, and `megalogin.activity.security` / `megalogin.mega.security` logs.
-- [ ] Run `uv run --locked pytest -q tests/test_activity_manual_test_views.py` and confirm failure.
-- [ ] Update `src/megalogin/accounts/views.py` and `src/megalogin/templates/accounts/dashboard.html`.
-- [ ] Run `uv run --locked pytest -q tests/test_activity_manual_test_views.py tests/test_activity_execution_views.py tests/test_activity_schedule_views.py tests/test_mega_verification_views.py tests/test_mega_views.py tests/test_owner_access.py tests/test_owner_sessions.py tests/test_owner_setup.py tests/test_scaffold.py`, `uv run --locked python manage.py check --deploy --fail-level WARNING --settings=megalogin.config.ci_deploy`, `uv run --locked ruff check .`, and `uv run --locked mypy src manage.py`. Expected: all pass with zero errors.
+- [x] Run `uv run --locked pytest -q tests/test_activity_manual_test_views.py` and confirm failure.
+- [x] Update `src/megalogin/accounts/views.py` and `src/megalogin/templates/accounts/dashboard.html`.
+- [x] Run `uv run --locked pytest -q tests/test_activity_manual_test_views.py tests/test_activity_execution_views.py tests/test_activity_schedule_views.py tests/test_mega_verification_views.py tests/test_mega_views.py tests/test_owner_access.py tests/test_owner_sessions.py tests/test_owner_setup.py tests/test_scaffold.py`, `uv run --locked python manage.py check --deploy --fail-level WARNING --settings=megalogin.config.ci_deploy`, `uv run --locked ruff check .`, and `uv run --locked mypy src manage.py`. Expected: all pass with zero errors.
 
-**Evidence** _Pending implementation._
+**Evidence** Implemented at commit `c1cf6bc` on `feat/manual-mega-test` and approved by `pro` reviewer (`64ebe18d`). Verified on disposable PostgreSQL 17: `.venv\Scripts\pytest.exe -q tests/test_activity_manual_test_views.py tests/test_activity_execution_views.py tests/test_activity_schedule_views.py tests/test_mega_verification_views.py tests/test_mega_views.py tests/test_owner_access.py tests/test_owner_sessions.py tests/test_owner_setup.py tests/test_scaffold.py` -> `197 passed in 88.79s`; `manage.py check --deploy --fail-level WARNING --settings=megalogin.config.ci_deploy` -> 0 issues; `ruff check .` -> `All checks passed!`; `mypy src manage.py` -> `Success: no issues found in 56 source files`.
 
 ### Task 4 · Playwright Chromium F-05 E2E journey with isolated worker subprocess, Alpine container CLI check, docs, and full QA/security verification
 
@@ -201,7 +201,7 @@
 
 **Interfaces** End-to-end Chromium journey exercising the real web `live_server` (no `CREDENTIAL_PRIVATE_KEY`) alongside isolated worker subprocesses (`run_mega_verification`, `run_manual_mega_tests`, and `run_scheduled_mega_runs`), with `service_workers="block"`, `restrict_to_server` (`blocked_requests == []`), and `ThreadPoolExecutor(max_workers=1)` DB helper closing connections cleanly.
 
-- [ ] Write `tests/browser/test_activity_manual_test_journey.py` exercising in Chromium:
+- [x] Write `tests/browser/test_activity_manual_test_journey.py` exercising in Chromium:
   - Owner signs in, links 3 synthetic accounts: Link A, Link B, Link C; verifies Link A and Link B via isolated `run_mega_verification` subprocess while keeping Link C unverified (`Pending verification` / `Disabled`).
   - Configures and enables a monthly schedule on Link A (`preferred_day=15`, `America/New_York`); leaves Link B with no schedule (`Disabled` / `Not configured`).
   - Confirms `Test now` is visible & enabled on Link A and Link B, and absent (`to_have_count(0)`) on Link C.
@@ -214,8 +214,8 @@
   - Clicks **Test now** on Link B -> runs isolated `run_manual_mega_tests --link-id=<link_b> --scenario=signout_unconfirmed` -> confirms Link B shows `Latest manual test` = `Unconfirmed` (`Sign-in: Confirmed`, `Sign-out: Unconfirmed`), `role="alert"` open-session warning + `https://mega.nz/login` (`rel="noopener noreferrer"`), `Automation: Disabled`, and Link A untouched.
   - Clicks **Test now** on Link A -> runs isolated `run_manual_mega_tests --link-id=<link_a> --scenario=mfa_required` -> confirms Link A shows `Latest manual test` = `Failed` (`Sign-in: Authentication required`, `Sign-out: Not attempted`), manual MEGA link, `Last successful scheduled run` preserved, and post-adverse verification/schedule state per confirmed Decision #2 (under Option A: `Verification: Authentication required`, `Automation: Paused`, `Test now` & `Enable schedule` hidden).
   - Asserts throughout that zero synthetic MEGA passwords, owner passwords, `CREDENTIAL_PRIVATE_KEY`, MEGA emails (in worker output), or `sim-sess-` handles appear in DOM, HTML, URLs, `localStorage`, `sessionStorage`, or worker stdout/stderr, and `blocked_requests == []`.
-- [ ] Update `scripts/ci/image.sh` (preserving LF line endings, verified zero `\r` bytes and `bash -n scripts/ci/image.sh`) to add an Alpine container worker smoke check (`python manage.py run_manual_mega_tests --settings=megalogin.config.worker` -> exit 0, JSON `"processed": 0`), and update `README.md` with local simulated manual-test worker instructions.
-- [ ] Run the full verification suite against disposable PostgreSQL 17:
+- [x] Update `scripts/ci/image.sh` (preserving LF line endings, verified zero `\r` bytes and `bash -n scripts/ci/image.sh`) to add an Alpine container worker smoke check (`python manage.py run_manual_mega_tests --settings=megalogin.config.worker` -> exit 0, JSON `"processed": 0`), and update `README.md` with local simulated manual-test worker instructions.
+- [x] Run the full verification suite against disposable PostgreSQL 17:
   - `uv sync --locked`
   - `uv run --locked ruff format --check .`
   - `uv run --locked ruff check .`
@@ -229,9 +229,18 @@
   - `pip-audit --strict --no-deps --disable-pip` against locked export
   - Gitleaks scan (`dir` on clean `.tar` archive + `git` commit range)
   - Alpine `Dockerfile` build, PostgreSQL 17 web + worker + `zoneinfo` + `run_scheduled_mega_runs` + `run_manual_mega_tests` + negative `E003` checks, and Trivy `0.77.0` scan (`scripts/ci/image.sh`)
-- [ ] Record all verification results in this plan's **Evidence** sections and **Progress log**, mark completed criteria, and update [ROADMAP.md](../ROADMAP.md).
+- [x] Record all verification results in this plan's **Evidence** sections and **Progress log**, mark completed criteria, and update [ROADMAP.md](../ROADMAP.md).
 
-**Evidence** _Pending implementation._
+**Evidence** Implemented at commit `fe91f31` on `feat/manual-mega-test` and approved by whole-branch `pro` reviewer (`4fabec9e`, **Approved with Minor notes**, zero Critical/Important findings). Local Windows QA equivalents verified at `fe91f31` (instead of running Linux-only `scripts/ci/qa.sh` directly):
+- `ruff format --check .` -> `99 files already formatted`; `ruff check .` -> `All checks passed!`
+- `mypy src manage.py` -> `Success: no issues found in 56 source files`; `mypy src manage.py tests/browser/test_activity_manual_test_journey.py` -> `Success: no issues found in 57 source files`
+- `manage.py check`, `check --deploy --fail-level WARNING --settings=megalogin.config.ci_deploy`, worker `check --settings=megalogin.config.worker` -> 0 issues; negative `E003` -> exit 1 (`megalogin.mega.E003`); negative `E004` -> exit 1 (`megalogin.mega.E004`); empty-DB `run_manual_mega_tests` & `run_scheduled_mega_runs` -> `{"cancelled": 0, ..., "processed": 0, "reconciled_stale": 0}`
+- `makemigrations --check --dry-run` -> `No changes detected`; `migrate --noinput` & `migrate --check` -> clean
+- Full `.venv\Scripts\pytest.exe -q` against disposable PostgreSQL 17 (`postgres:17`, all 483 existing tests + 53 new F-05 unit, PG17, view, and Chromium `test_activity_manual_test_journey.py` tests) -> `536 passed in 429.01s (0:07:09)`
+- `pip-audit --strict --no-deps --disable-pip` -> `No known vulnerabilities found`
+- Alpine `Dockerfile` build + PG17 migration + `zoneinfo` (`598` timezones) + worker `check` + `run_scheduled_mega_runs` + `run_manual_mega_tests` + negative web `E003` + `aquasec/trivy:0.77.0` (`HIGH,CRITICAL`, `--ignore-unfixed`) -> exit 0 (`0` findings)
+- Gitleaks `v8.24.3` git (`c4e9ee1..fe91f31`: 4 commits) and clean `.tar` archive dir scan -> `no leaks found`; `"C:\Program Files\Git\bin\bash.exe" -n scripts/ci/image.sh` -> exit 0 (pure LF, 0 `\r` bytes)
+- Hosted `PR baseline` awaits push / PR creation.
 
 ## Acceptance criteria
 
@@ -246,8 +255,8 @@
 | Full QA, security, and container verification passes (`ruff`, `mypy`, Django deploy checks, PostgreSQL 17 migrations check, all unit/PG17/view/Chromium tests, `pip-audit`, Gitleaks, Alpine `Dockerfile` build/migration/`zoneinfo`/`run_scheduled_mega_runs`/`run_manual_mega_tests`/Trivy). | Full local & hosted PR CI run (`scripts/ci/{qa,secrets,image}.sh` + `pip-audit`). |
 
 - [ ] All F-05 acceptance criteria above are verified on disposable PostgreSQL 17 and green hosted `PR baseline`.
-- [ ] All 483 existing F-01, F-02, F-03, F-06, F-04, scaffold, and Playwright Chromium tests continue to pass unchanged.
-- [ ] Live MEGA access and live scheduling remain strictly disabled throughout Phase 5; Phase 4 cloud gates (V-01, V-02) remain open and V-03 remains recorded as waived by owner (unverified).
+- [x] All 483 existing F-01, F-02, F-03, F-06, F-04, scaffold, and Playwright Chromium tests continue to pass unchanged.
+- [x] Live MEGA access and live scheduling remain strictly disabled throughout Phase 5; Phase 4 cloud gates (V-01, V-02) remain open and V-03 remains recorded as waived by owner (unverified).
 
 ## Progress log
 
@@ -255,3 +264,4 @@
 | --- | --- | --- | --- |
 | 2026-12-10 | Plan drafted | Marked merged F-04 plan **Done** (`1fa417a`, PR #7, 483 passing tests), created F-05 implementation plan, and linked F-05 from Phase 5 in [ROADMAP.md](../ROADMAP.md). | Owner review of F-05 plan and open decisions (worker CLI command shape, adverse/interrupted manual test behavior on verification and enabled schedules, docs commit/branch handling, and execution approach) before implementing F-05. |
 | 2026-12-10 | Decisions confirmed & branch created | Owner approved F-05 plan, all 4 recommended decisions, and subagent-driven development. Committed F-04 Done and F-05 plan on `main` and branched `feat/manual-mega-test`. | Implement Tasks 1–4 against disposable PostgreSQL 17. |
+| 2026-12-10 | F-05 implemented & locally verified (`feat/manual-mega-test`) | Completed Tasks 1–4 (`6e7ba1d`, `797e90c`, `c1cf6bc`, `fe91f31`) with zero schema migrations. Whole-branch `pro` review (`4fabec9e`): **Approved with Minor notes**. Local verification on PG17: `536 passed in 429.01s`, `ruff` & `mypy` clean, `pip-audit` clean, Gitleaks `no leaks found`, Alpine `Dockerfile` + PG17 + `run_manual_mega_tests` + Trivy `0.77.0` exit 0. | Push `feat/manual-mega-test` & run hosted `PR baseline` CI on owner approval; update status to **Done** upon merge. |
