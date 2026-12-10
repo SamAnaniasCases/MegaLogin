@@ -2,9 +2,12 @@ from __future__ import annotations
 
 import logging
 import uuid
+from collections.abc import Collection
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
+from datetime import timezone as dt_timezone
 from typing import cast
+from zoneinfo import ZoneInfo
 
 from django.conf import settings
 from django.db import transaction
@@ -14,11 +17,12 @@ from megalogin.accounts.models import Owner
 from megalogin.activity.calendar import (
     InvalidScheduleInputError,
     ScheduledSlot,
+    _validate_now_utc,
     calculate_next_scheduled_run,
     validate_iana_timezone,
     validate_preferred_day,
 )
-from megalogin.activity.models import Schedule
+from megalogin.activity.models import Execution, Schedule
 from megalogin.mega.models import MegaLink
 from megalogin.mega.provider import LiveMegaDisabledError
 from megalogin.mega.services import MegaLinkError, MegaLinkNotFoundError
@@ -176,10 +180,118 @@ def _require_link_enablement(
         raise ScheduleEnablementBlockedError(blocked_message)
 
 
-def _attempted_periods_for_schedule(schedule: Schedule | None) -> tuple[str, ...]:
+def _attempted_periods_for_link(
+    link: MegaLink,
+    schedule: Schedule | None,
+    now_utc: datetime,
+    *,
+    time_zone: str | None = None,
+) -> tuple[str, ...]:
+    """Collect attempted YYYY-MM local periods from Schedule and scheduled Executions."""
+    normalized_now = _validate_now_utc(now_utc)
+    periods: list[str] = []
     if schedule is not None and schedule.last_attempted_local_period:
-        return (schedule.last_attempted_local_period,)
-    return ()
+        periods.append(schedule.last_attempted_local_period)
+
+    target_tz = time_zone
+    if target_tz is None and schedule is not None and schedule.time_zone:
+        target_tz = schedule.time_zone
+
+    if target_tz is not None:
+        validated_tz = validate_iana_timezone(target_tz)
+        now_local = normalized_now.astimezone(ZoneInfo(validated_tz))
+        current_period = f"{now_local.year:04d}-{now_local.month:02d}"
+        if Execution.objects.filter(
+            link=link,
+            kind=Execution.KIND_SCHEDULED,
+            effective_local_period=current_period,
+        ).exists():
+            periods.append(current_period)
+    else:
+        candidate_periods = sorted(
+            {
+                (normalized_now + timedelta(days=offset))
+                .astimezone(dt_timezone.utc)
+                .strftime("%Y-%m")
+                for offset in (-1, 0, 1)
+            }
+        )
+        existing_periods = (
+            Execution.objects.filter(
+                link=link,
+                kind=Execution.KIND_SCHEDULED,
+                effective_local_period__in=candidate_periods,
+            )
+            .order_by("effective_local_period")
+            .values_list("effective_local_period", flat=True)
+        )
+        periods.extend(existing_periods)
+
+    return tuple(dict.fromkeys(periods))
+
+
+def latest_scheduled_executions_by_link_id(
+    link_ids: Collection[uuid.UUID],
+) -> dict[uuid.UUID, Execution]:
+    """Return the latest scheduled Execution per link_id in a single DISTINCT ON query."""
+    if not link_ids:
+        return {}
+    executions = (
+        Execution.objects.filter(
+            link_id__in=list(link_ids),
+            kind=Execution.KIND_SCHEDULED,
+        )
+        .order_by("link_id", "-created_at", "-id")
+        .distinct("link_id")
+    )
+    return {execution.link_id: execution for execution in executions}
+
+
+def cancel_queued_executions_for_locked_link(
+    link: MegaLink,
+    *,
+    reason: str,
+    now_utc: datetime | None = None,
+) -> list[tuple[uuid.UUID, int]]:
+    """Cancel queued Execution rows for a locked link inside an atomic transaction."""
+    if not transaction.get_connection().in_atomic_block:
+        raise RuntimeError(
+            "cancel_queued_executions_for_locked_link must be called inside a locked transaction."
+        )
+
+    effective_now = _resolve_now_utc(now_utc)
+    queued = list(
+        Execution.objects.select_for_update()
+        .filter(link=link, status=Execution.STATUS_QUEUED)
+        .order_by("created_at", "id")
+    )
+    cancelled: list[tuple[uuid.UUID, int]] = []
+    for execution in queued:
+        execution.status = Execution.STATUS_CANCELLED
+        execution.overall_outcome = Execution.OUTCOME_CANCELLED
+        execution.failure_code = reason
+        execution.finished_at = effective_now
+        execution.save(
+            update_fields=[
+                "status",
+                "overall_outcome",
+                "failure_code",
+                "finished_at",
+            ]
+        )
+        cancelled.append((execution.pk, execution.credential_version))
+        logger.info(
+            "event=mega_execution_cancelled owner_id=%s link_id=%s execution_id=%s "
+            "kind=%s credential_version=%s effective_local_period=%s reason=%s",
+            link.owner_id,
+            link.pk,
+            execution.pk,
+            execution.kind,
+            execution.credential_version,
+            execution.effective_local_period or "none",
+            reason,
+        )
+    return cancelled
 
 
 def _get_prefetched_schedule(link: MegaLink) -> Schedule | None:
@@ -251,7 +363,9 @@ def preview_mega_link_schedule(
         preferred_day=validated_day,
         time_zone=tz_name,
         now_utc=effective_now,
-        attempted_local_periods=_attempted_periods_for_schedule(schedule),
+        attempted_local_periods=_attempted_periods_for_link(
+            link, schedule, effective_now, time_zone=tz_name
+        ),
         current_month_in_progress=(
             link.automation_state == MegaLink.AUTOMATION_IN_PROGRESS
         ),
@@ -325,7 +439,9 @@ def save_mega_link_schedule(
                 preferred_day=validated_day,
                 time_zone=tz_name,
                 now_utc=effective_now,
-                attempted_local_periods=_attempted_periods_for_schedule(schedule),
+                attempted_local_periods=_attempted_periods_for_link(
+                    link, schedule, effective_now, time_zone=tz_name
+                ),
                 current_month_in_progress=(
                     link.automation_state == MegaLink.AUTOMATION_IN_PROGRESS
                 ),
@@ -450,7 +566,9 @@ def enable_mega_link_schedule(
             preferred_day=schedule.preferred_day,
             time_zone=schedule.time_zone,
             now_utc=effective_now,
-            attempted_local_periods=_attempted_periods_for_schedule(schedule),
+            attempted_local_periods=_attempted_periods_for_link(
+                link, schedule, effective_now, time_zone=schedule.time_zone
+            ),
             current_month_in_progress=False,
         )
         schedule.is_enabled = True

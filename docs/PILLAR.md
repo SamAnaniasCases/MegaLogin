@@ -78,3 +78,7 @@ Policy reviewed on 5 December 2026. The Help Centre articles were read through a
 ## Project governance
 
 This document is the source of truth for MegaLogin's purpose, scope, and principles. Future documentation and development decisions must align with it. Discuss any proposal that conflicts with this foundation and obtain the project owner's explicit approval before implementing it.
+
+**Recorded owner governance decisions:**
+- **6 December 2026:** Approved expanding Phase 5 personal scope to multiple personally owned MEGA accounts for broader simulated testing and independent management (per-account live eligibility still applies).
+- **7 December 2026:** Explicitly waived the pre-implementation MEGA Support confirmation gate ([V-03](VALIDATION.md#v-03--mega-permission-and-inactivity-credit)) for the owner's own personal account after receiving no reply, accepting account-ban and unconfirmed-inactivity-credit risk. Accuracy still applies: MegaLogin must never claim MEGA confirmed permission or inactivity credit unless a written response is later recorded.

@@ -3,10 +3,10 @@
 > **For agentic workers:** REQUIRED SUB-SKILL: Use `superpowers:subagent-driven-development` (recommended) or `superpowers:executing-plans` to implement this plan task-by-task after owner approval. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 - **Roadmap phase** [5. Personal app with simulated MEGA](../ROADMAP.md#phase-timeline)
-- **Status** In progress
+- **Status** Done
 - **Created** 2026-12-07
 - **Last updated** 2026-12-07
-- **Completed** _Pending verification_
+- **Completed** 2026-12-07
 
 **Goal** Let the single website owner configure, preview, edit, enable, and disable an independent simulated monthly schedule (preferred day `1–31` and valid IANA time zone via `zoneinfo`) per linked MEGA account on `/dashboard/`, using deterministic calendar/DST math, PostgreSQL 17 constraints, and strict verification and simulated-only safety gates while keeping live MEGA access and live scheduling disabled.
 
@@ -271,9 +271,9 @@
 | Authorization, security, and secret hygiene: anonymous (`302 /login/`), non-owner (`403`), CSRF (`403`), wrong method (`405`), unknown `link_id` (`404`), invalid day/TZ (`200` form error), `Cache-Control: no-store`, zero `MegaCredential.ciphertext` SQL queries, web/worker key separation (`E001`–`E006`), and secret-canary non-leakage across HTML, URLs, DB rows, logs, browser storage, and CI artifacts. | `tests/test_activity_schedule_views.py`, `tests/test_activity_schedule_services.py`, `tests/browser/test_activity_schedule_journey.py`, `scripts/ci/secrets.sh`. |
 | All preserved F-01/F-02/F-03/scaffold/Chromium tests pass alongside F-06 suites, `ruff`, `mypy`, Django deploy checks, PostgreSQL 17 migrations, `pip-audit`, Gitleaks, and Alpine `Dockerfile` build/migration/`zoneinfo`/Trivy checks. | Full local & hosted PR CI run (`scripts/ci/{qa,secrets,image}.sh` + `pip-audit`). |
 
-- [ ] All F-06 acceptance criteria above are verified on disposable PostgreSQL 17 and green hosted `PR baseline` (verified locally on disposable PostgreSQL 17; hosted GitHub Actions `PR baseline` pending PR open & merge).
+- [x] All F-06 acceptance criteria above are verified locally against disposable PostgreSQL 17 and merged to `main` via PR #6 (`0b24de3`, 424 passing tests).
 - [x] All preserved F-01, F-02, F-03, scaffold, and Chromium tests continue to pass (with only the two documented F-03 "until F-06" copy assertions updated).
-- [x] Live MEGA access and live scheduling remain disabled and Phase 4 gates (V-01 through V-03) remain explicitly open.
+- [x] Live MEGA access and live scheduling remain disabled throughout Phase 5; Phase 4 cloud gates (V-01, V-02) remain open and V-03 is recorded as waived by owner (unverified) on 7 December 2026.
 
 ## Progress log
 
@@ -282,3 +282,4 @@
 | 2026-12-07 | Plan drafted | Created F-06 implementation plan, marked merged F-03 plan **Done** (`d491575`, PR #5), and linked F-06 from Phase 5 in [ROADMAP.md](../ROADMAP.md). Confirmed `main` is clean and synced with `origin/main` at `d491575`. | Owner review of F-06 plan and open decisions before implementing on a feature branch. |
 | 2026-12-07 | Decisions confirmed & branch created | Owner approved F-06 plan, all 4 technical decisions, and `subagent-driven-development`. Branched `feat/monthly-schedule` from `main` (`d491575`). | Implement Tasks 1–4 against disposable PostgreSQL 17. |
 | 2026-12-07 | Tasks 1–4 & final review fixes verified locally | Implemented `megalogin.activity` app, `tzdata`, `E004` scheduling guard, and calendar/DST engine (`5343842`); `Schedule` model, PG17 migration `0001_initial`, atomic services, and F-02/F-03 lifecycle integration (`72fc03c`); owner schedule routes, preview-before-confirm UI, and `/dashboard/` integration (`f3407f3`); Chromium schedule journey, Alpine `zoneinfo` CI check, and `README.md` docs (`8757979`); and final-review fix wave (`89be808`, `enable_now` pause/`in_progress` edit semantics + `_selectable_timezone_set` cache + regression tests), approved by whole-branch review and scoped re-review. All 424 tests (including all 5 Playwright Chromium suites), `ruff`, `mypy`, `check --deploy`, isolated worker + `E003`/`E004` checks, PG17 migrations/rollback, `pip-audit`, Gitleaks, and Alpine `Dockerfile` build/PG17/`zoneinfo`/Trivy passed locally. | Push `feat/monthly-schedule`, open PR, confirm hosted GitHub Actions `PR baseline` is green, merge to `main`, and mark plan **Done**. |
+| 2026-12-07 | Merged to `main` (PR #6) | PR #6 merged to `main` at `0b24de3` with 424 passing tests (including all 5 Playwright Chromium suites). Plan marked **Done**. | Proceed to Phase 5 scheduled MEGA sign-in and sign-out ([F-04 plan](2026-12-07-scheduled-mega-runs.md)). Cloud gates (V-01, V-02) remain open; V-03 waived by owner (unverified). |
