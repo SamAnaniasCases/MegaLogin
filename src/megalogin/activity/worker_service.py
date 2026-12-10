@@ -211,6 +211,9 @@ def reconcile_stale_executions(
             execution.signout_outcome = Execution.SIGNOUT_UNCONFIRMED
             execution.overall_outcome = Execution.OUTCOME_UNCONFIRMED
             execution.failure_code = "worker_interrupted"
+            execution.stale_credential_result = (
+                link.current_credential_version != execution.credential_version
+            )
             execution.finished_at = effective_now
             execution.save(
                 update_fields=[
@@ -219,6 +222,7 @@ def reconcile_stale_executions(
                     "signout_outcome",
                     "overall_outcome",
                     "failure_code",
+                    "stale_credential_result",
                     "finished_at",
                 ]
             )
@@ -611,18 +615,6 @@ def _apply_scheduled_outcome_transitions(
         suspend_schedule_for_locked_link(link, reason="mfa_required")
         return
 
-    if result.signout_outcome in (
-        Execution.SIGNOUT_FAILED,
-        Execution.SIGNOUT_UNCONFIRMED,
-    ):
-        if link.automation_state != MegaLink.AUTOMATION_PAUSED:
-            link.automation_state = MegaLink.AUTOMATION_PAUSED
-            link.save(update_fields=["automation_state", "updated_at"])
-        suspend_schedule_for_locked_link(
-            link, reason=result.failure_code or "signout_unconfirmed"
-        )
-        return
-
     if result.failure_code in _RESET_TO_PENDING_FAILURE_CODES:
         link.verification_state = MegaLink.VERIFICATION_PENDING
         link.verified_at = None
@@ -638,6 +630,18 @@ def _apply_scheduled_outcome_transitions(
             ]
         )
         suspend_schedule_for_locked_link(link, reason=result.failure_code)
+        return
+
+    if result.signout_outcome in (
+        Execution.SIGNOUT_FAILED,
+        Execution.SIGNOUT_UNCONFIRMED,
+    ):
+        if link.automation_state != MegaLink.AUTOMATION_PAUSED:
+            link.automation_state = MegaLink.AUTOMATION_PAUSED
+            link.save(update_fields=["automation_state", "updated_at"])
+        suspend_schedule_for_locked_link(
+            link, reason=result.failure_code or "signout_unconfirmed"
+        )
         return
 
     # Transient provider/network/unknown error with no opened session:

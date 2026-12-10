@@ -41,6 +41,7 @@ from megalogin.mega.provider import (
     LiveMegaDisabledError,
     SignInOutcome,
     SignInResult,
+    SignOutOutcome,
     SignOutResult,
     SimulatedMegaAdapter,
     SimulatedScenario,
@@ -1396,6 +1397,7 @@ def test_crash_boundaries_stale_reconciliation_fresh_guard_and_late_worker_claim
     assert stale_exec.signout_outcome == Execution.SIGNOUT_UNCONFIRMED
     assert stale_exec.overall_outcome == Execution.OUTCOME_UNCONFIRMED
     assert stale_exec.failure_code == "worker_interrupted"
+    assert stale_exec.stale_credential_result is False
     assert stale_exec.finished_at == now
     assert link_stale.verification_state == MegaLink.VERIFICATION_VERIFIED
     assert link_stale.automation_state == MegaLink.AUTOMATION_PAUSED
@@ -1959,3 +1961,164 @@ def test_pre_signin_claim_lost_and_existing_period_dedup_and_24_month_cap(monkey
     assert cap_summary["missed"] == 24
     assert cap_summary["processed"] == 0
     assert Execution.objects.filter(link=link_cap).count() == 24
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("signout_outcome", "expected_signout", "signout_code"),
+    [
+        (SignOutOutcome.FAILED, Execution.SIGNOUT_FAILED, "signout_failed"),
+        (
+            SignOutOutcome.UNCONFIRMED,
+            Execution.SIGNOUT_UNCONFIRMED,
+            "signout_unconfirmed",
+        ),
+    ],
+)
+def test_account_mismatch_with_failed_or_unconfirmed_signout_resets_verification_and_pauses(
+    signout_outcome,
+    expected_signout,
+    signout_code,
+    caplog,
+):
+    public_b64, private_b64 = _generate_keypair_b64()
+    owner = _create_owner()
+    canary_email = f"mismatch-{signout_code}@example.test"
+    canary_secret = f"MismatchSecret-{signout_code}!2026"
+    link, schedule = _setup_scheduled_link(
+        owner,
+        public_b64,
+        private_b64,
+        email=canary_email,
+        password=canary_secret,
+        preferred_day=15,
+        time_zone="UTC",
+        save_now_utc=datetime(2026, 4, 1, 8, 0, tzinfo=dt_timezone.utc),
+    )
+    due_now = datetime(2026, 4, 15, 9, 0, tzinfo=dt_timezone.utc)
+
+    class _MismatchAndBadSignOutAdapter:
+        def sign_in(self, *, account_identifier: str, secret: str) -> SignInResult:
+            return SignInResult(
+                outcome=SignInOutcome.CONFIRMED,
+                account_identifier="wrong-account@example.test",
+                session_handle="sim-sess-mismatch-001",
+            )
+
+        def sign_out(self, *, session_handle: str) -> SignOutResult:
+            return SignOutResult(
+                outcome=signout_outcome,
+                failure_code=signout_code,
+            )
+
+    with caplog.at_level(logging.INFO, logger="megalogin.activity.security"):
+        summary = process_scheduled_mega_runs(
+            private_key_b64=private_b64,
+            adapter=_MismatchAndBadSignOutAdapter(),
+            link_id=link.pk,
+            now_utc=due_now,
+        )
+
+    assert summary["processed"] == 1
+    assert summary["cancelled"] == 0
+    execution = Execution.objects.get(link=link)
+    link.refresh_from_db()
+    schedule.refresh_from_db()
+
+    assert execution.status == Execution.STATUS_COMPLETED
+    assert execution.signin_outcome == Execution.SIGNIN_CONFIRMED
+    assert execution.signout_outcome == expected_signout
+    assert execution.overall_outcome == Execution.OUTCOME_FAILED
+    assert execution.failure_code == "account_mismatch"
+    assert execution.stale_credential_result is False
+
+    assert link.verification_state == MegaLink.VERIFICATION_PENDING
+    assert link.verified_at is None
+    assert link.verified_credential_version is None
+    assert link.automation_state == MegaLink.AUTOMATION_PAUSED
+
+    assert schedule.is_enabled is False
+    assert schedule.next_due_at is None
+    assert schedule.effective_local_period == ""
+
+    completed_logs = [
+        r
+        for r in caplog.records
+        if r.name == "megalogin.activity.security"
+        and "event=mega_scheduled_run_completed" in r.getMessage()
+    ]
+    assert len(completed_logs) == 1
+    assert completed_logs[0].levelname == "ERROR"
+    assert "failure_code=account_mismatch" in completed_logs[0].getMessage()
+    for record in caplog.records:
+        msg = record.getMessage()
+        assert canary_email not in msg
+        assert canary_secret not in msg
+        assert "sim-sess-" not in msg
+
+
+@pytest.mark.django_db
+def test_reconcile_stale_executions_sets_stale_credential_result_flag():
+    public_b64, private_b64 = _generate_keypair_b64()
+    owner = _create_owner()
+    now = datetime(2026, 4, 15, 9, 30, tzinfo=dt_timezone.utc)
+
+    link_current, sched_current = _setup_scheduled_link(
+        owner,
+        public_b64,
+        private_b64,
+        email="reconcile-current@example.test",
+        save_now_utc=datetime(2026, 4, 1, 8, 0, tzinfo=dt_timezone.utc),
+    )
+    exec_current = Execution.objects.create(
+        link=link_current,
+        kind=Execution.KIND_SCHEDULED,
+        effective_local_period="2026-04",
+        due_at=datetime(2026, 4, 15, 9, 0, tzinfo=dt_timezone.utc),
+        credential_version=1,
+        schedule_revision=sched_current.schedule_revision,
+        status=Execution.STATUS_RUNNING,
+        claim_token=uuid.uuid4(),
+        claimed_at=now - timedelta(seconds=1000),
+    )
+
+    link_rotated, sched_rotated = _setup_scheduled_link(
+        owner,
+        public_b64,
+        private_b64,
+        email="reconcile-rotated@example.test",
+        save_now_utc=datetime(2026, 4, 1, 8, 0, tzinfo=dt_timezone.utc),
+    )
+    exec_stale = Execution.objects.create(
+        link=link_rotated,
+        kind=Execution.KIND_SCHEDULED,
+        effective_local_period="2026-04",
+        due_at=datetime(2026, 4, 15, 9, 0, tzinfo=dt_timezone.utc),
+        credential_version=1,
+        schedule_revision=sched_rotated.schedule_revision,
+        status=Execution.STATUS_RUNNING,
+        claim_token=uuid.uuid4(),
+        claimed_at=now - timedelta(seconds=1000),
+    )
+    with override_settings(
+        CREDENTIAL_PUBLIC_KEY=public_b64,
+        CREDENTIAL_KEY_VERSION="kv-f04-2",
+    ):
+        update_mega_link_credentials(
+            owner,
+            link_id=link_rotated.pk,
+            new_password="SyntheticRotatedStale!2",
+        )
+
+    reconciled = reconcile_stale_executions(now_utc=now, max_age_seconds=900)
+    assert reconciled == 2
+
+    exec_current.refresh_from_db()
+    exec_stale.refresh_from_db()
+    assert exec_current.status == Execution.STATUS_COMPLETED
+    assert exec_current.failure_code == "worker_interrupted"
+    assert exec_current.stale_credential_result is False
+
+    assert exec_stale.status == Execution.STATUS_COMPLETED
+    assert exec_stale.failure_code == "worker_interrupted"
+    assert exec_stale.stale_credential_result is True

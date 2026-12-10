@@ -25,7 +25,7 @@ from megalogin.activity.worker_service import (
     process_scheduled_mega_runs,
     reconcile_stale_executions,
 )
-from megalogin.mega.models import MegaLink
+from megalogin.mega.models import MegaCredential, MegaLink
 from megalogin.mega.provider import (
     SignInOutcome,
     SignInResult,
@@ -471,6 +471,57 @@ def test_dashboard_renders_all_paused_reasons_and_adverse_outcomes(
         now_utc=sched_crypto.next_due_at,
     )
 
+    # Crypto binding mismatch -> Credential check failed + Paused
+    link_binding, sched_binding = _verify_and_schedule_link(
+        owner,
+        public_b64,
+        private_b64,
+        email="paused-binding@example.test",
+        now_utc=now_init,
+    )
+    crypto_cred = MegaCredential.objects.get(link=link_crypto)
+    MegaCredential.objects.filter(link=link_binding).update(
+        ciphertext=bytes(crypto_cred.ciphertext)
+    )
+    assert sched_binding.next_due_at is not None
+    process_scheduled_mega_runs(
+        private_key_b64=private_b64,
+        adapter=SimulatedMegaAdapter(default_scenario=SimulatedScenario.CONFIRMED),
+        link_id=link_binding.pk,
+        now_utc=sched_binding.next_due_at,
+    )
+
+    # Account mismatch + unconfirmed sign-out -> Pending verification + Paused + alert
+    link_mismatch_unconf, sched_mismatch_unconf = _verify_and_schedule_link(
+        owner,
+        public_b64,
+        private_b64,
+        email="paused-mismatch-unconf@example.test",
+        now_utc=now_init,
+    )
+
+    class _MismatchUnconfirmedAdapter:
+        def sign_in(self, *, account_identifier: str, secret: str) -> SignInResult:
+            return SignInResult(
+                outcome=SignInOutcome.CONFIRMED,
+                account_identifier="wrong-account@example.test",
+                session_handle="sim-sess-mismatch-unconf",
+            )
+
+        def sign_out(self, *, session_handle: str) -> SignOutResult:
+            return SignOutResult(
+                outcome=SignOutOutcome.UNCONFIRMED,
+                failure_code="signout_unconfirmed",
+            )
+
+    assert sched_mismatch_unconf.next_due_at is not None
+    process_scheduled_mega_runs(
+        private_key_b64=private_b64,
+        adapter=_MismatchUnconfirmedAdapter(),
+        link_id=link_mismatch_unconf.pk,
+        now_utc=sched_mismatch_unconf.next_due_at,
+    )
+
     with connection.execute_wrapper(_assert_no_ciphertext_query):
         dash = client.get("/dashboard/")
     assert dash.status_code == 200
@@ -600,13 +651,151 @@ def test_dashboard_renders_all_paused_reasons_and_adverse_outcomes(
     assert 'href="https://mega.nz/login"' in unk_exec
 
     crypto_card = _card_for(html, "paused-crypto@example.test")
-    assert "Paused" in _dd_text(crypto_card, "Automation")
+    crypto_auto = _dd_text(crypto_card, "Automation")
+    assert "Paused" in crypto_auto
+    assert (
+        "Paused because stored credentials could not be checked safely." in crypto_auto
+    )
+    assert "update credentials and verify the account" in crypto_auto.lower()
+    assert "Enable schedule" not in crypto_card
     crypto_exec = _dd_text(crypto_card, "Latest scheduled run")
     assert "Credential check failed" in crypto_exec
     assert "Failed" in crypto_exec
     assert "Sign-in: Not attempted" in crypto_exec
     assert "Sign-out: Not attempted" in crypto_exec
     assert 'href="https://mega.nz/login"' not in crypto_exec
+
+    binding_card = _card_for(html, "paused-binding@example.test")
+    binding_auto = _dd_text(binding_card, "Automation")
+    assert "Paused" in binding_auto
+    assert (
+        "Paused because stored credentials could not be checked safely." in binding_auto
+    )
+    assert "update credentials and verify the account" in binding_auto.lower()
+    assert "Enable schedule" not in binding_card
+    binding_exec = _dd_text(binding_card, "Latest scheduled run")
+    assert "Credential check failed" in binding_exec
+    assert "Failed" in binding_exec
+    assert "Sign-in: Not attempted" in binding_exec
+    assert "Sign-out: Not attempted" in binding_exec
+    assert 'href="https://mega.nz/login"' not in binding_exec
+
+    mismatch_unconf_card = _card_for(html, "paused-mismatch-unconf@example.test")
+    assert "Pending verification" in _dd_text(mismatch_unconf_card, "Verification")
+    mismatch_unconf_auto = _dd_text(mismatch_unconf_card, "Automation")
+    assert "Paused" in mismatch_unconf_auto
+    assert "session closure was not confirmed" in mismatch_unconf_auto.lower()
+    assert "update credentials" in mismatch_unconf_auto.lower()
+    assert "Enable schedule" not in mismatch_unconf_card
+    mismatch_unconf_exec = _dd_text(mismatch_unconf_card, "Latest scheduled run")
+    assert "Account mismatch" in mismatch_unconf_exec
+    assert "Failed" in mismatch_unconf_exec
+    assert "Sign-in: Confirmed" in mismatch_unconf_exec
+    assert "Sign-out: Unconfirmed" in mismatch_unconf_exec
+    assert 'role="alert"' in mismatch_unconf_exec
+    assert "session may still be open" in mismatch_unconf_exec.lower()
+    assert 'href="https://mega.nz/login"' in mismatch_unconf_exec
+
+
+@pytest.mark.django_db
+def test_dashboard_reverified_link_after_mfa_pause_shows_enable_without_stale_guidance(
+    client, owner_user, owner, keypair_b64
+):
+    public_b64, private_b64 = keypair_b64
+    _login_owner(client)
+    now_init = datetime(2026, 4, 1, 10, 0, tzinfo=dt_timezone.utc)
+
+    # 1. MFA-paused link reverified without credential rotation -> prompt to re-enable, not reverify/update
+    link_mfa, sched_mfa = _verify_and_schedule_link(
+        owner,
+        public_b64,
+        private_b64,
+        email="reverified-mfa@example.test",
+        now_utc=now_init,
+    )
+    assert sched_mfa.next_due_at is not None
+    process_scheduled_mega_runs(
+        private_key_b64=private_b64,
+        adapter=SimulatedMegaAdapter(default_scenario=SimulatedScenario.MFA_REQUIRED),
+        link_id=link_mfa.pk,
+        now_utc=sched_mfa.next_due_at,
+    )
+    request_mega_link_verification(owner, link_id=link_mfa.pk)
+    process_queued_verifications(
+        private_key_b64=private_b64,
+        adapter=SimulatedMegaAdapter(default_scenario=SimulatedScenario.CONFIRMED),
+        link_id=link_mfa.pk,
+    )
+    link_mfa.refresh_from_db()
+    assert link_mfa.verification_state == MegaLink.VERIFICATION_VERIFIED
+    assert (
+        link_mfa.verified_credential_version == link_mfa.current_credential_version == 1
+    )
+    assert link_mfa.automation_state == MegaLink.AUTOMATION_PAUSED
+
+    # 2. Account mismatch + unconfirmed sign-out reverified without rotation -> keep open-session warning
+    link_mm, sched_mm = _verify_and_schedule_link(
+        owner,
+        public_b64,
+        private_b64,
+        email="reverified-mm-unconf@example.test",
+        now_utc=now_init,
+    )
+
+    class _MismatchUnconfAdapter:
+        def sign_in(self, *, account_identifier: str, secret: str) -> SignInResult:
+            return SignInResult(
+                outcome=SignInOutcome.CONFIRMED,
+                account_identifier="wrong-mm@example.test",
+                session_handle="sim-sess-mm-reverify",
+            )
+
+        def sign_out(self, *, session_handle: str) -> SignOutResult:
+            return SignOutResult(
+                outcome=SignOutOutcome.UNCONFIRMED,
+                failure_code="signout_unconfirmed",
+            )
+
+    assert sched_mm.next_due_at is not None
+    process_scheduled_mega_runs(
+        private_key_b64=private_b64,
+        adapter=_MismatchUnconfAdapter(),
+        link_id=link_mm.pk,
+        now_utc=sched_mm.next_due_at,
+    )
+    request_mega_link_verification(owner, link_id=link_mm.pk)
+    process_queued_verifications(
+        private_key_b64=private_b64,
+        adapter=SimulatedMegaAdapter(default_scenario=SimulatedScenario.CONFIRMED),
+        link_id=link_mm.pk,
+    )
+
+    dash = client.get("/dashboard/")
+    assert dash.status_code == 200
+    html = dash.content.decode()
+
+    mfa_card = _card_for(html, "reverified-mfa@example.test")
+    assert "Verified" in _dd_text(mfa_card, "Verification")
+    assert "Enable schedule" in mfa_card
+    mfa_auto = _dd_text(mfa_card, "Automation")
+    assert "Paused" in mfa_auto
+    assert "verified" in mfa_auto.lower()
+    assert "re-enable" in mfa_auto.lower()
+    assert "MEGA_MODE=simulated" in mfa_auto
+    assert "Phase 5" in mfa_auto
+    assert "reverify" not in mfa_auto.lower()
+    assert "update credentials" not in mfa_auto.lower()
+    assert "verify the account" not in mfa_auto.lower()
+    mfa_exec = _dd_text(mfa_card, "Latest scheduled run")
+    assert "reverify" not in mfa_exec.lower()
+    assert "update credentials" not in mfa_exec.lower()
+
+    mm_card = _card_for(html, "reverified-mm-unconf@example.test")
+    assert "Enable schedule" in mm_card
+    mm_auto = _dd_text(mm_card, "Automation")
+    assert "Paused" in mm_auto
+    assert "review active mega sessions" in mm_auto.lower()
+    assert "MEGA_MODE=simulated" in mm_auto
 
 
 @pytest.mark.django_db
@@ -964,6 +1153,39 @@ def test_secret_canary_never_leaks_across_scheduled_runs_and_dashboard(
         )
         responses.append(client.get("/dashboard/"))
 
+        interrupted_email = "Canary.Exec.Interrupted@Example.TEST"
+        interrupted_secret = "Canary-Exec-Secret-Interrupted-98!"
+        emails.append(interrupted_email)
+        secret_canaries.append(interrupted_secret)
+        link_interrupted, sched_interrupted = _verify_and_schedule_link(
+            owner,
+            public_b64,
+            private_b64,
+            email=interrupted_email,
+            password=interrupted_secret,
+            preferred_day=7,
+            time_zone="UTC",
+            now_utc=now_init,
+        )
+        assert sched_interrupted.next_due_at is not None
+        Execution.objects.create(
+            link=link_interrupted,
+            kind=Execution.KIND_SCHEDULED,
+            effective_local_period="2026-04",
+            due_at=sched_interrupted.next_due_at,
+            credential_version=1,
+            schedule_revision=sched_interrupted.schedule_revision,
+            status=Execution.STATUS_RUNNING,
+            claim_token=uuid.uuid4(),
+            claimed_at=sched_interrupted.next_due_at,
+        )
+        reconcile_stale_executions(
+            now_utc=sched_interrupted.next_due_at + timedelta(minutes=30),
+            max_age_seconds=900,
+            link_id=link_interrupted.pk,
+        )
+        responses.append(client.get("/dashboard/"))
+
         # Re-enable check after signout_unconfirmed redirects cleanly without secrets
         unconf_link = MegaLink.objects.get(
             normalized_identifier="canary.exec.4@example.test"
@@ -990,7 +1212,7 @@ def test_secret_canary_never_leaks_across_scheduled_runs_and_dashboard(
             assert email.casefold() not in location
 
     executions = list(Execution.objects.all())
-    assert len(executions) == len(scenarios) + 1
+    assert len(executions) == len(scenarios) + 2
     for execution in executions:
         row_dump = " ".join(
             str(val)

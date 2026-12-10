@@ -103,6 +103,15 @@ _PAUSE_REASONS_BY_CODE: dict[str, str] = {
         "Update credentials and verify the account before re-enabling."
     ),
 }
+_VERIFICATION_INVALIDATING_PAUSE_CODES = frozenset(
+    {
+        "mfa_required",
+        "invalid_credentials",
+        "account_mismatch",
+        "credential_decryption_failed",
+        "credential_binding_mismatch",
+    }
+)
 _EXEC_CANCEL_REASONS: dict[str, str] = {
     "credentials_superseded": (
         "Previous scheduled run was cancelled before contacting MEGA because "
@@ -408,12 +417,21 @@ def _resolve_pause_reason(
     link: MegaLink,
     latest_execution: Execution | None,
 ) -> str:
+    is_currently_verified = (
+        link.verification_state == MegaLink.VERIFICATION_VERIFIED
+        and link.verified_credential_version == link.current_credential_version
+    )
     if latest_execution is not None:
         code = latest_execution.failure_code
         signout = latest_execution.signout_outcome
-        if code == "account_mismatch" and signout in (
-            Execution.SIGNOUT_FAILED,
-            Execution.SIGNOUT_UNCONFIRMED,
+        if (
+            not is_currently_verified
+            and code == "account_mismatch"
+            and signout
+            in (
+                Execution.SIGNOUT_FAILED,
+                Execution.SIGNOUT_UNCONFIRMED,
+            )
         ):
             return (
                 "Paused because sign-in did not confirm the expected MEGA account "
@@ -421,18 +439,32 @@ def _resolve_pause_reason(
                 "MEGA sessions directly, update credentials, and verify the account "
                 "before re-enabling."
             )
-        if code in _PAUSE_REASONS_BY_CODE:
+        if code in _PAUSE_REASONS_BY_CODE and (
+            not is_currently_verified
+            or code not in _VERIFICATION_INVALIDATING_PAUSE_CODES
+        ):
             return _PAUSE_REASONS_BY_CODE[code]
-        if latest_execution.signin_outcome == Execution.SIGNIN_AUTH_REQUIRED:
+        if (
+            not is_currently_verified
+            and latest_execution.signin_outcome == Execution.SIGNIN_AUTH_REQUIRED
+        ):
             return _PAUSE_REASONS_BY_CODE["mfa_required"]
         if signout == Execution.SIGNOUT_FAILED:
             return _PAUSE_REASONS_BY_CODE["signout_failed"]
         if signout == Execution.SIGNOUT_UNCONFIRMED:
             return _PAUSE_REASONS_BY_CODE["signout_unconfirmed"]
+        if is_currently_verified and (
+            code in _VERIFICATION_INVALIDATING_PAUSE_CODES
+            or latest_execution.signin_outcome == Execution.SIGNIN_AUTH_REQUIRED
+        ):
+            return (
+                "Paused after the previous scheduled run, though current credentials "
+                "are now verified. Re-enable the schedule when ready."
+            )
 
     if link.verification_state == MegaLink.VERIFICATION_AUTH_REQUIRED:
         return _PAUSE_REASONS_BY_CODE["mfa_required"]
-    if link.verification_state != MegaLink.VERIFICATION_VERIFIED:
+    if not is_currently_verified:
         return (
             "Paused because credentials require verification. "
             "Update credentials and verify the account before re-enabling."

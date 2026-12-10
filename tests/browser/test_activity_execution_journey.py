@@ -212,12 +212,12 @@ def test_owner_scheduled_execution_journey_in_chromium(live_server, settings):
         BETA_MEGA_PASSWORD,
         GAMMA_MEGA_PASSWORD,
         private_key_b64,
+        "sim-sess-",
     )
     worker_forbidden_tokens = browser_secrets + (
         ALPHA_MEGA_EMAIL,
         BETA_MEGA_EMAIL,
         GAMMA_MEGA_EMAIL,
-        "sim-sess-",
     )
 
     user = cast(Any, User.objects).create_user(
@@ -558,6 +558,12 @@ def test_owner_scheduled_execution_journey_in_chromium(live_server, settings):
             )
         ).to_be_visible()
         expect(alpha_card.get_by_role("link", name="Enable schedule")).to_have_count(0)
+
+        expect(_dd_for(beta_card, "Verification")).to_contain_text("Verified")
+        expect(_dd_for(beta_card, "Automation")).to_contain_text("Paused")
+        beta_exec_after = _dd_for(beta_card, "Latest scheduled run")
+        expect(beta_exec_after).to_contain_text("Session closure not confirmed")
+        expect(beta_exec_after).to_contain_text("Unconfirmed")
 
         expect(_dd_for(gamma_card, "Verification")).to_contain_text(
             "Pending verification"
