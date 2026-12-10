@@ -43,6 +43,17 @@ if ! grep -Fq '"processed": 0' <<<"$worker_sched_output"; then
   echo "Expected run_scheduled_mega_runs worker check to output processed: 0, got: $worker_sched_output" >&2
   exit 1
 fi
+worker_manual_output="$(
+  env CREDENTIAL_PRIVATE_KEY="$worker_private_key" \
+    docker run --rm --network "container:$database" \
+    --env DJANGO_SECRET_KEY --env POSTGRES_PASSWORD \
+    --env CREDENTIAL_PRIVATE_KEY \
+    "$image" python manage.py run_manual_mega_tests --settings=megalogin.config.worker
+)"
+if ! grep -Fq '"processed": 0' <<<"$worker_manual_output"; then
+  echo "Expected run_manual_mega_tests worker check to output processed: 0, got: $worker_manual_output" >&2
+  exit 1
+fi
 set +e
 negative_check_output="$(
   env CREDENTIAL_PRIVATE_KEY="$worker_private_key" \

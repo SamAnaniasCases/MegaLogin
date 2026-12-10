@@ -92,6 +92,20 @@ uv run --locked python manage.py run_scheduled_mega_runs --settings=megalogin.co
 
 `run_scheduled_mega_runs` refuses to run outside `megalogin.config.worker` or if `MEGA_LIVE_ENABLED` or `MEGA_SCHEDULING_ENABLED` is enabled. Simulated success does not prove MEGA inactivity credit, and live MEGA remains disabled throughout Phase 5.
 
+### Run simulated manual MEGA tests locally
+
+For any verified, owner-eligible linked account on `/dashboard/`—even when its monthly schedule is disabled or paused—click **Test now** to queue a one-off simulated sign-in and immediate sign-out test (`POST /mega/links/<uuid:link_id>/test/`). From the separate worker PowerShell window (`POSTGRES_PASSWORD`, `DJANGO_SECRET_KEY`, `CREDENTIAL_PRIVATE_KEY`, and `MEGA_MODE="simulated"`, without `CREDENTIAL_PUBLIC_KEY` or `CREDENTIAL_KEY_VERSION`), process queued manual tests without contacting live MEGA:
+
+```powershell
+$env:MEGA_MODE = "simulated"
+uv run --locked python manage.py check --settings=megalogin.config.worker
+uv run --locked python manage.py run_manual_mega_tests --settings=megalogin.config.worker
+# Optional: target a specific link (--link-id) or simulated outcome (--scenario)
+uv run --locked python manage.py run_manual_mega_tests --settings=megalogin.config.worker --link-id="<uuid>" --scenario=confirmed
+```
+
+`run_manual_mega_tests` leaves the monthly schedule's next planned run and last successful scheduled run unchanged, refuses to run outside `megalogin.config.worker` or when live MEGA or live scheduling is enabled, and keeps live MEGA disabled throughout Phase 5 (simulated success does not prove MEGA inactivity credit).
+
 ## Verify a pull request
 
 The workflow runs four jobs on pull requests targeting `main`. Use a clean standalone clone for local reproduction so the secret scanner can read the Git objects inside its read-only checkout mount. On a Linux machine with Docker, Bash, OpenSSL and uv 0.13.13, run the following from the clone root. Free loopback port 55432 for QA. The scripts create fresh PostgreSQL 17 containers, generate temporary values, and remove the containers on exit.
