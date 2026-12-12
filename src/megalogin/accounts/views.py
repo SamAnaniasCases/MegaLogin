@@ -28,7 +28,13 @@ from megalogin.accounts.throttling import (
     is_login_throttled,
     record_login_failure,
 )
+from megalogin.activity.history import (
+    ActivityEntry,
+    latest_unresolved_notice,
+    notice_label,
+)
 from megalogin.activity.models import Execution, Schedule
+from megalogin.activity.outcomes import OutcomeDisplay, describe_outcome
 from megalogin.activity.services import latest_executions_by_link_id
 from megalogin.mega.models import MegaLink, MegaVerificationAttempt
 from megalogin.mega.services import list_owner_mega_links_for_dashboard
@@ -307,25 +313,13 @@ _MANUAL_FAILURE_GUIDANCE: dict[str, tuple[str, str, str, bool]] = {
         False,
     ),
 }
-_SIGNIN_OUTCOME_LABELS: dict[str, str] = {
-    MegaVerificationAttempt.SIGNIN_NOT_ATTEMPTED: "Not attempted",
-    MegaVerificationAttempt.SIGNIN_CONFIRMED: "Confirmed",
-    MegaVerificationAttempt.SIGNIN_REJECTED: "Rejected",
-    MegaVerificationAttempt.SIGNIN_AUTH_REQUIRED: "Authentication required",
-    MegaVerificationAttempt.SIGNIN_ERROR: "Service error",
-    MegaVerificationAttempt.SIGNIN_UNKNOWN: "Unknown",
-}
-_SIGNOUT_OUTCOME_LABELS: dict[str, str] = {
-    MegaVerificationAttempt.SIGNOUT_NOT_ATTEMPTED: "Not attempted",
-    MegaVerificationAttempt.SIGNOUT_CONFIRMED: "Confirmed",
-    MegaVerificationAttempt.SIGNOUT_FAILED: "Failed",
-    MegaVerificationAttempt.SIGNOUT_UNCONFIRMED: "Unconfirmed",
-}
 
 
 @dataclass(frozen=True)
 class MegaLinkDisplayEntry:
     link: MegaLink
+    verification_state_label: str
+    automation_state_label: str
     latest_attempt: MegaVerificationAttempt | None
     has_active_attempt: bool
     status_label: str
@@ -346,6 +340,10 @@ class MegaLinkDisplayEntry:
     schedule_summary_label: str
     schedule_detail_text: str
     last_successful_run_text: str
+    verification_badge: str
+    exec_notice_label: str
+    attention: ActivityEntry | None
+    empty_history: str
     automation_guidance_message: str = ""
     latest_execution: Execution | None = None
     exec_status_label: str = ""
@@ -380,6 +378,7 @@ class MegaLinkDisplayEntry:
 
 @dataclass(frozen=True)
 class _VerificationDisplay:
+    badge: str
     has_active_attempt: bool
     status_label: str
     signin_label: str
@@ -396,6 +395,7 @@ class _VerificationDisplay:
 
 @dataclass(frozen=True)
 class _ExecutionDisplay:
+    notice_label: str
     exec_status_label: str
     exec_outcome_label: str
     exec_signin_label: str
@@ -699,6 +699,7 @@ def _build_verification_display(
     is_verified = link.verification_state == MegaLink.VERIFICATION_VERIFIED
     if latest_attempt is None:
         return _VerificationDisplay(
+            badge="",
             has_active_attempt=False,
             status_label="",
             signin_label="",
@@ -717,10 +718,7 @@ def _build_verification_display(
         MegaVerificationAttempt.STATUS_QUEUED,
         MegaVerificationAttempt.STATUS_RUNNING,
     )
-    signin_label = _SIGNIN_OUTCOME_LABELS.get(latest_attempt.signin_outcome, "Unknown")
-    signout_label = _SIGNOUT_OUTCOME_LABELS.get(
-        latest_attempt.signout_outcome, "Unconfirmed"
-    )
+    display = describe_outcome(latest_attempt)
     if has_active_attempt:
         verify_button_label = "Verification in progress"
     elif is_verified:
@@ -741,16 +739,14 @@ def _build_verification_display(
         current_credential_version=link.current_credential_version,
     )
     stale_notice = _STALE_CREDENTIAL_NOTICE if is_stale_result else ""
-    open_session_warning = latest_attempt.failure_code in (
-        "signout_failed",
-        "signout_unconfirmed",
-    ) or latest_attempt.signout_outcome in (
-        MegaVerificationAttempt.SIGNOUT_FAILED,
-        MegaVerificationAttempt.SIGNOUT_UNCONFIRMED,
-    )
-    open_session_warning_message = (
-        _OPEN_SESSION_WARNING_MESSAGE if open_session_warning else ""
-    )
+    open_session_warning = bool(display.closure_warning)
+    open_session_warning_message = ""
+    if open_session_warning:
+        open_session_warning_message = (
+            _OPEN_SESSION_WARNING_MESSAGE
+            if display.overall == "Partial"
+            else "A MEGA session may still be open. Review your active sessions directly in MEGA."
+        )
 
     version = latest_attempt.credential_version
     status = latest_attempt.status
@@ -778,7 +774,7 @@ def _build_verification_display(
         guidance_message = "Previous verification attempt was cancelled because credentials were updated."
         alert_level = "info"
         show_manual_mega_link = False
-    elif outcome == MegaVerificationAttempt.OUTCOME_SUCCESSFUL:
+    elif display.overall == "Successful":
         if is_stale_result:
             status_label = "Superseded"
             guidance_message = ""
@@ -791,7 +787,7 @@ def _build_verification_display(
             )
             alert_level = "success"
         show_manual_mega_link = False
-    elif failure_code == "account_mismatch":
+    elif display.overall == "Failed" and failure_code == "account_mismatch":
         status_label = "Account mismatch"
         if latest_attempt.signout_outcome == MegaVerificationAttempt.SIGNOUT_CONFIRMED:
             guidance_message = (
@@ -805,12 +801,15 @@ def _build_verification_display(
             )
         alert_level = "warning" if open_session_warning else "danger"
         show_manual_mega_link = open_session_warning
-    elif open_session_warning:
+    elif display.overall == "Partial":
         status_label = "Session closure not confirmed"
         guidance_message = _OPEN_SESSION_WARNING_MESSAGE
         alert_level = "warning"
         show_manual_mega_link = True
-    elif failure_code == "invalid_credentials":
+    elif (
+        display.overall == "Failed"
+        and latest_attempt.signin_outcome == MegaVerificationAttempt.SIGNIN_REJECTED
+    ):
         status_label = "Credentials rejected"
         guidance_message = (
             "MEGA rejected these credentials. Update credentials for this account "
@@ -818,7 +817,11 @@ def _build_verification_display(
         )
         alert_level = "danger"
         show_manual_mega_link = False
-    elif failure_code == "mfa_required":
+    elif (
+        display.overall == "Failed"
+        and latest_attempt.signin_outcome
+        == MegaVerificationAttempt.SIGNIN_AUTH_REQUIRED
+    ):
         status_label = "MFA or challenge required"
         guidance_message = (
             "MEGA requested an additional authentication challenge (such as two-factor authentication). "
@@ -864,10 +867,13 @@ def _build_verification_display(
         show_manual_mega_link = True
 
     return _VerificationDisplay(
+        badge=""
+        if status_label == "Superseded"
+        else (display.overall or display.status),
         has_active_attempt=has_active_attempt,
         status_label=status_label,
-        signin_label=signin_label,
-        signout_label=signout_label,
+        signin_label=display.signin,
+        signout_label=display.signout,
         guidance_message=guidance_message,
         alert_level=alert_level,
         show_manual_mega_link=show_manual_mega_link,
@@ -883,12 +889,12 @@ def _classify_execution_outcome(
     latest_execution: Execution,
     *,
     is_stale_result: bool,
-    open_session_warning: bool,
+    display: OutcomeDisplay,
 ) -> tuple[str, str, str, str, bool]:
     """Return (status_label, outcome_label, guidance, alert_level, show_manual_link)."""
     version = latest_execution.credential_version
     status = latest_execution.status
-    outcome = latest_execution.overall_outcome
+    open_session_warning = bool(display.closure_warning)
     failure_code = latest_execution.failure_code
 
     if status == Execution.STATUS_QUEUED:
@@ -905,7 +911,7 @@ def _classify_execution_outcome(
     if status == Execution.STATUS_RUNNING:
         return (
             "Scheduled run in progress",
-            "In progress",
+            "Running (In progress)",
             (
                 f"The scheduled worker is running a simulated cycle for credential version "
                 f"{version} (MEGA_MODE=simulated, zero live MEGA calls). "
@@ -914,7 +920,7 @@ def _classify_execution_outcome(
             "info",
             False,
         )
-    if status == Execution.STATUS_CANCELLED or outcome == Execution.OUTCOME_CANCELLED:
+    if status == Execution.STATUS_CANCELLED:
         return (
             "Cancelled",
             "Cancelled",
@@ -925,7 +931,7 @@ def _classify_execution_outcome(
             "info",
             False,
         )
-    if outcome == Execution.OUTCOME_SUCCESSFUL:
+    if display.overall == "Successful":
         if is_stale_result:
             return ("Superseded", "Superseded", "", "info", False)
         return (
@@ -939,7 +945,7 @@ def _classify_execution_outcome(
             "success",
             False,
         )
-    if outcome == Execution.OUTCOME_MISSED:
+    if display.overall == "Missed":
         return (
             "Missed",
             "Missed",
@@ -951,7 +957,7 @@ def _classify_execution_outcome(
             "warning",
             True,
         )
-    if failure_code == "account_mismatch":
+    if display.overall == "Failed" and failure_code == "account_mismatch":
         if latest_execution.signout_outcome == Execution.SIGNOUT_CONFIRMED:
             guidance = (
                 "Sign-in did not confirm the expected MEGA account identifier, so the "
@@ -983,17 +989,17 @@ def _classify_execution_outcome(
             "warning",
             True,
         )
-    if open_session_warning:
+    if display.overall == "Partial":
         return (
             "Session closure not confirmed",
-            "Partial" if outcome == Execution.OUTCOME_PARTIAL else "Unconfirmed",
+            display.overall,
             _EXEC_OPEN_SESSION_WARNING_MESSAGE,
             "warning",
             True,
         )
     if (
-        failure_code == "mfa_required"
-        or latest_execution.signin_outcome == Execution.SIGNIN_AUTH_REQUIRED
+        display.overall == "Failed"
+        and latest_execution.signin_outcome == Execution.SIGNIN_AUTH_REQUIRED
     ):
         return (
             "MFA or challenge required",
@@ -1007,18 +1013,18 @@ def _classify_execution_outcome(
             "warning",
             True,
         )
-    if failure_code in _EXEC_FAILURE_GUIDANCE:
+    if (
+        display.overall == "Failed"
+        and latest_execution.signin_outcome == Execution.SIGNIN_REJECTED
+    ):
+        failure_code = "invalid_credentials"
+    if display.overall == "Failed" and failure_code in _EXEC_FAILURE_GUIDANCE:
         label, guidance, level, show_link = _EXEC_FAILURE_GUIDANCE[failure_code]
         return label, "Failed", guidance, level, show_link
 
-    fallback_outcome = (
-        "Failed"
-        if outcome == Execution.OUTCOME_FAILED
-        else ("Partial" if outcome == Execution.OUTCOME_PARTIAL else "Unconfirmed")
-    )
     return (
         "Outcome unconfirmed",
-        fallback_outcome,
+        display.overall or display.status,
         (
             "The scheduled run ended with an unknown or unconfirmed outcome. "
             "Do not assume MEGA received activity—sign in directly through MEGA if needed."
@@ -1046,17 +1052,6 @@ def _format_execution_timestamp(
     return exec_timestamp.astimezone(dt_timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
 
 
-def _has_open_session_warning(execution: Execution) -> bool:
-    return execution.signout_outcome in (
-        Execution.SIGNOUT_FAILED,
-        Execution.SIGNOUT_UNCONFIRMED,
-    ) or execution.failure_code in (
-        "signout_failed",
-        "signout_unconfirmed",
-        "worker_interrupted",
-    )
-
-
 def _build_execution_display(
     link: MegaLink,
     schedule: Schedule | None,
@@ -1064,6 +1059,7 @@ def _build_execution_display(
 ) -> _ExecutionDisplay:
     if latest_execution is None:
         return _ExecutionDisplay(
+            notice_label="",
             exec_status_label="",
             exec_outcome_label="",
             exec_signin_label="",
@@ -1078,12 +1074,7 @@ def _build_execution_display(
             exec_period="",
         )
 
-    signin_label = _SIGNIN_OUTCOME_LABELS.get(
-        latest_execution.signin_outcome, "Unknown"
-    )
-    signout_label = _SIGNOUT_OUTCOME_LABELS.get(
-        latest_execution.signout_outcome, "Unconfirmed"
-    )
+    display = describe_outcome(latest_execution)
     exec_timestamp_text = _format_execution_timestamp(latest_execution, schedule)
 
     is_stale_result = _is_stale_credential_result(
@@ -1094,7 +1085,7 @@ def _build_execution_display(
         current_credential_version=link.current_credential_version,
     )
     stale_notice = _EXEC_STALE_CREDENTIAL_NOTICE if is_stale_result else ""
-    open_session_warning = _has_open_session_warning(latest_execution)
+    open_session_warning = bool(display.closure_warning)
     open_session_warning_message = (
         _EXEC_OPEN_SESSION_WARNING_MESSAGE if open_session_warning else ""
     )
@@ -1103,14 +1094,19 @@ def _build_execution_display(
         _classify_execution_outcome(
             latest_execution,
             is_stale_result=is_stale_result,
-            open_session_warning=open_session_warning,
+            display=display,
         )
     )
     return _ExecutionDisplay(
+        notice_label=notice_label(
+            latest_execution.kind,
+            display,
+            getattr(latest_execution, "notice_status", None),
+        ),
         exec_status_label=status_label,
         exec_outcome_label=outcome_label,
-        exec_signin_label=signin_label,
-        exec_signout_label=signout_label,
+        exec_signin_label=display.signin,
+        exec_signout_label=display.signout,
         exec_guidance_message=guidance,
         exec_alert_level=alert_level,
         exec_open_session_warning=open_session_warning,
@@ -1126,12 +1122,12 @@ def _classify_manual_test_outcome(
     latest_manual_test: Execution,
     *,
     is_stale_result: bool,
-    open_session_warning: bool,
+    display: OutcomeDisplay,
 ) -> tuple[str, str, str, str, bool]:
     """Return (status_label, outcome_label, guidance, alert_level, show_manual_link)."""
     version = latest_manual_test.credential_version
     status = latest_manual_test.status
-    outcome = latest_manual_test.overall_outcome
+    open_session_warning = bool(display.closure_warning)
     failure_code = latest_manual_test.failure_code
 
     if status == Execution.STATUS_QUEUED:
@@ -1149,7 +1145,7 @@ def _classify_manual_test_outcome(
     if status == Execution.STATUS_RUNNING:
         return (
             "Manual test in progress",
-            "In progress",
+            "Running (In progress)",
             (
                 f"The manual test worker is running a simulated sign-in and immediate "
                 f"sign-out test for credential version {version} "
@@ -1159,7 +1155,7 @@ def _classify_manual_test_outcome(
             "info",
             False,
         )
-    if status == Execution.STATUS_CANCELLED or outcome == Execution.OUTCOME_CANCELLED:
+    if status == Execution.STATUS_CANCELLED:
         return (
             "Cancelled",
             "Cancelled",
@@ -1170,7 +1166,7 @@ def _classify_manual_test_outcome(
             "info",
             False,
         )
-    if outcome == Execution.OUTCOME_SUCCESSFUL:
+    if display.overall == "Successful":
         if is_stale_result:
             return ("Superseded", "Superseded", "", "info", False)
         return (
@@ -1185,7 +1181,7 @@ def _classify_manual_test_outcome(
             "success",
             False,
         )
-    if failure_code == "account_mismatch":
+    if display.overall == "Failed" and failure_code == "account_mismatch":
         if latest_manual_test.signout_outcome == Execution.SIGNOUT_CONFIRMED:
             guidance = (
                 "Sign-in did not confirm the expected MEGA account identifier, so the "
@@ -1217,17 +1213,17 @@ def _classify_manual_test_outcome(
             "warning",
             True,
         )
-    if open_session_warning:
+    if display.overall == "Partial":
         return (
             "Session closure not confirmed",
-            "Partial" if outcome == Execution.OUTCOME_PARTIAL else "Unconfirmed",
+            display.overall,
             _MANUAL_OPEN_SESSION_WARNING_MESSAGE,
             "warning",
             True,
         )
     if (
-        failure_code == "mfa_required"
-        or latest_manual_test.signin_outcome == Execution.SIGNIN_AUTH_REQUIRED
+        display.overall == "Failed"
+        and latest_manual_test.signin_outcome == Execution.SIGNIN_AUTH_REQUIRED
     ):
         return (
             "MFA or challenge required",
@@ -1241,18 +1237,18 @@ def _classify_manual_test_outcome(
             "warning",
             True,
         )
-    if failure_code in _MANUAL_FAILURE_GUIDANCE:
+    if (
+        display.overall == "Failed"
+        and latest_manual_test.signin_outcome == Execution.SIGNIN_REJECTED
+    ):
+        failure_code = "invalid_credentials"
+    if display.overall == "Failed" and failure_code in _MANUAL_FAILURE_GUIDANCE:
         label, guidance, level, show_link = _MANUAL_FAILURE_GUIDANCE[failure_code]
         return label, "Failed", guidance, level, show_link
 
-    fallback_outcome = (
-        "Failed"
-        if outcome == Execution.OUTCOME_FAILED
-        else ("Partial" if outcome == Execution.OUTCOME_PARTIAL else "Unconfirmed")
-    )
     return (
         "Outcome unconfirmed",
-        fallback_outcome,
+        display.overall or display.status,
         (
             "The manual test ended with an unknown or unconfirmed outcome. "
             "Do not assume MEGA received activity—sign in directly through MEGA if needed."
@@ -1282,12 +1278,7 @@ def _build_manual_test_display(
             manual_timestamp_text="",
         )
 
-    signin_label = _SIGNIN_OUTCOME_LABELS.get(
-        latest_manual_test.signin_outcome, "Unknown"
-    )
-    signout_label = _SIGNOUT_OUTCOME_LABELS.get(
-        latest_manual_test.signout_outcome, "Unconfirmed"
-    )
+    display = describe_outcome(latest_manual_test)
     manual_timestamp_text = _format_execution_timestamp(latest_manual_test, schedule)
 
     is_stale_result = _is_stale_credential_result(
@@ -1298,7 +1289,7 @@ def _build_manual_test_display(
         current_credential_version=link.current_credential_version,
     )
     stale_notice = _MANUAL_STALE_CREDENTIAL_NOTICE if is_stale_result else ""
-    open_session_warning = _has_open_session_warning(latest_manual_test)
+    open_session_warning = bool(display.closure_warning)
     open_session_warning_message = (
         _MANUAL_OPEN_SESSION_WARNING_MESSAGE if open_session_warning else ""
     )
@@ -1307,14 +1298,14 @@ def _build_manual_test_display(
         _classify_manual_test_outcome(
             latest_manual_test,
             is_stale_result=is_stale_result,
-            open_session_warning=open_session_warning,
+            display=display,
         )
     )
     return _ManualTestDisplay(
         manual_status_label=status_label,
         manual_outcome_label=outcome_label,
-        manual_signin_label=signin_label,
-        manual_signout_label=signout_label,
+        manual_signin_label=display.signin,
+        manual_signout_label=display.signout,
         manual_guidance_message=guidance,
         manual_alert_level=alert_level,
         manual_open_session_warning=open_session_warning,
@@ -1371,8 +1362,30 @@ def build_mega_link_display_entry(
         verif.has_active_attempt or has_active_scheduled or has_active_manual_test
     )
 
+    empty_history = ""
+    if latest_execution is None and latest_manual_test is None:
+        if getattr(link, "history_may_have_expired", False):
+            if latest_attempt is None:
+                empty_history = "No activity in the last 12 months."
+            else:
+                empty_history = "No manual test or scheduled run in the last 12 months."
+        elif latest_attempt is None:
+            empty_history = "No attempt yet."
+        else:
+            empty_history = "No manual test or scheduled run yet."
+
     return MegaLinkDisplayEntry(
         link=link,
+        verification_state_label=dict(MegaLink.VERIFICATION_CHOICES).get(
+            link.verification_state, "Unknown"
+        ),
+        automation_state_label=dict(MegaLink.AUTOMATION_CHOICES).get(
+            link.automation_state, "Unknown"
+        ),
+        verification_badge=verif.badge,
+        exec_notice_label=exec_display.notice_label,
+        attention=latest_unresolved_notice(link),
+        empty_history=empty_history,
         latest_attempt=latest_attempt,
         has_active_attempt=verif.has_active_attempt,
         status_label=verif.status_label,
@@ -1428,6 +1441,24 @@ def build_mega_link_display_entry(
     )
 
 
+def build_link_entries(
+    link_rows: list[tuple[MegaLink, MegaVerificationAttempt | None, Schedule | None]],
+) -> list[MegaLinkDisplayEntry]:
+    latest_execs, latest_manual_tests = latest_executions_by_link_id(
+        [link.pk for link, _, _ in link_rows]
+    )
+    return [
+        build_mega_link_display_entry(
+            link,
+            latest_attempt,
+            schedule,
+            latest_execution=latest_execs.get(link.pk),
+            latest_manual_test=latest_manual_tests.get(link.pk),
+        )
+        for link, latest_attempt, schedule in link_rows
+    ]
+
+
 def build_dashboard_context(
     request: HttpRequest,
     *,
@@ -1443,19 +1474,7 @@ def build_dashboard_context(
         else []
     )
     mega_links = [link for link, _, _ in link_rows]
-    latest_execs, latest_manual_tests = latest_executions_by_link_id(
-        [link.pk for link in mega_links]
-    )
-    mega_link_entries = [
-        build_mega_link_display_entry(
-            link,
-            latest_attempt,
-            schedule,
-            latest_execution=latest_execs.get(link.pk),
-            latest_manual_test=latest_manual_tests.get(link.pk),
-        )
-        for link, latest_attempt, schedule in link_rows
-    ]
+    mega_link_entries = build_link_entries(link_rows)
     mega_status_key = request.GET.get("mega", "")
     return {
         "password_changed": request.GET.get("password_changed") == "1",

@@ -8,14 +8,16 @@ from uuid import UUID
 from django.core import signing
 from django.db.models import (
     CharField,
+    Count,
     DateTimeField,
+    Exists,
     OuterRef,
     Q,
     QuerySet,
     Subquery,
     Value,
 )
-from django.db.models.functions import Coalesce
+from django.db.models.functions import Coalesce, Greatest, JSONObject
 from django.utils.timezone import is_naive
 from django.utils.timezone import now as read_now
 
@@ -33,6 +35,10 @@ TERMINAL = (Execution.STATUS_COMPLETED, Execution.STATUS_CANCELLED)
 # Dashboard controls must account for active work even if an earlier simulated
 # run was completed using a clock ahead of the current request.
 _ACTIVE = Q(status__in=(Execution.STATUS_QUEUED, Execution.STATUS_RUNNING))
+_ADVERSE = Q(kind=Execution.KIND_SCHEDULED, status=Execution.STATUS_COMPLETED) & ~Q(
+    overall_outcome=Execution.OUTCOME_SUCCESSFUL, failure_code=""
+)
+_CAPTURE_LABELS = dict(Notice.STATUS_CHOICES)
 _OUTCOME_FIELDS = (
     "status",
     "signin_outcome",
@@ -44,6 +50,7 @@ _OUTCOME_FIELDS = (
 _COLUMNS = (
     "id",
     "link_id",
+    "credential_version",
     "kind",
     "observed_at",
     "due_at",
@@ -65,6 +72,22 @@ class ActivityEntry:
     outcome: OutcomeDisplay
     notice_status: str | None
     stale_credential_result: bool
+
+    @property
+    def notice_label(self) -> str:
+        return notice_label(self.kind, self.outcome, self.notice_status)
+
+    @property
+    def badge(self) -> str:
+        if self.stale_credential_result and self.outcome.overall == "Successful":
+            return "Superseded"
+        return self.outcome.overall or self.outcome.status
+
+
+def notice_label(kind: str, outcome: OutcomeDisplay, status: str | None) -> str:
+    if kind != Execution.KIND_SCHEDULED or outcome.overall in ("", "Successful"):
+        return ""
+    return _CAPTURE_LABELS.get(status or "", "No notice recorded")
 
 
 @dataclass(frozen=True)
@@ -133,10 +156,48 @@ def retained_attempts(
 def owner_activity_links(
     owner: Owner, *, now_utc: datetime | None = None
 ) -> QuerySet[MegaLink]:
+    cutoff = history_cutoff(now_utc)
+    # Older rows only establish an upper bound on the sign-in time. A later
+    # credential edit does not invalidate evidence current at completion.
+    matched = Q(
+        link_id=OuterRef("pk"),
+        status=Execution.STATUS_COMPLETED,
+        finished_at__gte=cutoff,
+        stale_credential_result=False,
+        signin_outcome=Execution.SIGNIN_CONFIRMED,
+        failure_code__in=("", "signout_failed", "signout_unconfirmed"),
+    )
+    attempts = MegaVerificationAttempt.objects.filter(matched)
+    runs = Execution.objects.filter(
+        matched, kind__in=(Execution.KIND_SCHEDULED, Execution.KIND_MANUAL_TEST)
+    )
+    issues = retained_executions(now_utc).filter(_ADVERSE, link_id=OuterRef("pk"))
+    unresolved = issues.filter(
+        notice_status__in=(
+            Notice.STATUS_PENDING,
+            Notice.STATUS_FAILED,
+            Notice.STATUS_UNCONFIRMED,
+        )
+    )
+    counts = unresolved.order_by().values("link_id").annotate(total=Count("pk"))
+    # Project one coherent event, including the evidence needed for the shared
+    # classifier, independently of the latest execution on each card.
+    latest = unresolved.order_by("-observed_at", "-id").annotate(
+        problem=JSONObject(**{name: name for name in _COLUMNS})
+    )
     return (
         MegaLink.objects.filter(owner=owner)
         .select_related("schedule")
-        .annotate(history_may_have_expired=Q(created_at__lt=history_cutoff(now_utc)))
+        .annotate(
+            history_may_have_expired=Q(created_at__lt=cutoff),
+            legacy_confirmation=Greatest(
+                Subquery(attempts.order_by("-finished_at").values("finished_at")[:1]),
+                Subquery(runs.order_by("-finished_at").values("finished_at")[:1]),
+            ),
+            has_issues=Exists(issues),
+            unresolved_count=Coalesce(Subquery(counts.values("total")), 0),
+            latest_problem=Subquery(latest.values("problem")[:1]),
+        )
         .order_by("created_at", "id")
     )
 
@@ -166,6 +227,11 @@ def _continuation(cursor: str | None, filters: list[Any]) -> Q:
 def _entry(row: dict[str, Any], link: MegaLink) -> ActivityEntry:
     # Feed only the projected stages to the same classifier as the workers.
     stages = {name: row[name] for name in _OUTCOME_FIELDS}
+    if (
+        row["status"] == Execution.STATUS_COMPLETED
+        and row["credential_version"] != link.current_credential_version
+    ):
+        stages["stale_credential_result"] = True
     event = (
         MegaVerificationAttempt(**stages)
         if row["kind"] == VERIFICATION
@@ -181,7 +247,22 @@ def _entry(row: dict[str, Any], link: MegaLink) -> ActivityEntry:
         effective_local_period=row["effective_local_period"],
         outcome=describe_outcome(event),
         notice_status=row["notice_status"],
-        stale_credential_result=row["stale_credential_result"],
+        stale_credential_result=stages["stale_credential_result"],
+    )
+
+
+def latest_unresolved_notice(link: MegaLink) -> ActivityEntry | None:
+    problem = getattr(link, "latest_problem", None)
+    if not problem:
+        return None
+    return _entry(
+        {
+            **problem,
+            "id": UUID(problem["id"]),
+            "observed_at": datetime.fromisoformat(problem["observed_at"]),
+            "due_at": datetime.fromisoformat(problem["due_at"]),
+        },
+        link,
     )
 
 
@@ -210,8 +291,7 @@ def activity_page(
         scope &= Q(kind=kind)
     if attention:
         # Include pre-notice events and captured events, even after later success.
-        scope &= Q(kind=Execution.KIND_SCHEDULED, status=Execution.STATUS_COMPLETED)
-        scope &= ~Q(overall_outcome=Execution.OUTCOME_SUCCESSFUL, failure_code="")
+        scope &= _ADVERSE
     attempts = retained_attempts(now_utc).annotate(
         kind=Value(VERIFICATION, output_field=CharField()),
         due_at=Value(None, output_field=DateTimeField()),

@@ -112,7 +112,12 @@ def list_owner_mega_links_with_latest_verification(
 def list_owner_mega_links_for_dashboard(
     owner: Owner,
 ) -> list[tuple[MegaLink, MegaVerificationAttempt | None, Schedule | None]]:
-    links = list(owner_activity_links(owner))
+    return dashboard_rows_for_links(list(owner_activity_links(owner)))
+
+
+def dashboard_rows_for_links(
+    links: list[MegaLink],
+) -> list[tuple[MegaLink, MegaVerificationAttempt | None, Schedule | None]]:
     if not links:
         return []
 
