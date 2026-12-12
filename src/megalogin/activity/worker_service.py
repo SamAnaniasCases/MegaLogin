@@ -27,7 +27,11 @@ from megalogin.mega.provider import (
     MegaProviderAdapter,
     get_mega_provider_adapter,
 )
-from megalogin.mega.worker_service import AuthCycleResult, run_credential_auth_cycle
+from megalogin.mega.worker_service import (
+    AuthCycleResult,
+    record_confirmed_signin,
+    run_credential_auth_cycle,
+)
 
 logger = logging.getLogger("megalogin.activity.security")
 
@@ -780,6 +784,7 @@ def _persist_scheduled_result(
                 persisted = True
 
                 if not is_stale:
+                    record_confirmed_signin(link, result)
                     _apply_scheduled_outcome_transitions(
                         link=link,
                         schedule=schedule,
@@ -934,6 +939,7 @@ def process_scheduled_mega_runs(
             expected_account_identifier=claimed.normalized_identifier,
             adapter=resolved_adapter,
             pre_signin_check=_make_pre_signin_check(claimed),
+            now_utc=effective_now if now_utc is not None else None,
         )
         persist_now = effective_now if now_utc is not None else timezone.now()
         outcome_record = _persist_scheduled_result(
@@ -1272,6 +1278,7 @@ def _persist_manual_test_result(
                 persisted = True
 
                 if not is_stale:
+                    record_confirmed_signin(link, result)
                     _apply_manual_test_outcome_transitions(
                         link=link,
                         schedule=schedule,
@@ -1415,6 +1422,7 @@ def process_manual_mega_tests(
             expected_account_identifier=claimed.normalized_identifier,
             adapter=resolved_adapter,
             pre_signin_check=_make_manual_pre_signin_check(claimed),
+            now_utc=effective_now if now_utc is not None else None,
         )
         persist_now = effective_now if now_utc is not None else timezone.now()
         outcome_record = _persist_manual_test_result(

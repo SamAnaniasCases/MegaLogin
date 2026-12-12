@@ -46,6 +46,7 @@ class MegaLink(models.Model):
         default=VERIFICATION_PENDING,
     )
     verified_at = models.DateTimeField(null=True, blank=True)
+    last_confirmed_signin_at = models.DateTimeField(null=True, blank=True)
     verified_credential_version = models.PositiveIntegerField(null=True, blank=True)
     current_credential_version = models.PositiveIntegerField(default=1)
     automation_state = models.CharField(
