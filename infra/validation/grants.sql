@@ -16,5 +16,5 @@ GRANT SELECT ON mega_megacredential TO phase4_worker;
 GRANT USAGE ON ALL SEQUENCES IN SCHEMA public TO phase4_web, phase4_worker;
 GRANT SELECT, INSERT, UPDATE ON activity_backuprequest TO phase4_web, phase4_worker;
 GRANT SELECT, UPDATE ON activity_backuprequest TO phase4_backup;
-GRANT SELECT (id,category,status,requested_at,object_name),
-      UPDATE (status,payload,next_attempt_at,claim) ON activity_backuprequest TO phase4_cleanup;
+GRANT SELECT (id,category,status,requested_at,object_name,cleanup_pending),
+      UPDATE (status,payload,next_attempt_at,claim,cleanup_pending) ON activity_backuprequest TO phase4_cleanup;

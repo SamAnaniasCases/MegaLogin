@@ -3,6 +3,7 @@
 import base64
 import hashlib
 import json
+import logging
 import uuid
 from datetime import datetime
 
@@ -12,6 +13,8 @@ from django.utils import timezone
 from nacl.public import PublicKey, SealedBox
 
 from .models import BackupRequest
+
+SNAPSHOT_LOCK = 472303
 
 # A single PostgreSQL statement gives a single read snapshot at READ COMMITTED.
 # Never include credential tables, raw identities, runnable claims or provider data.
@@ -76,10 +79,23 @@ def _seal(request: BackupRequest) -> bytes:
     return SealedBox(key).encrypt(encoded)
 
 
+def _wake_exporter() -> None:
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute("NOTIFY megalogin_backup")
+    except Exception:
+        # A later drain still sees the committed request. Omit driver diagnostics.
+        logging.getLogger(__name__).warning("event=backup_wake_failed")
+
+
 @transaction.atomic
 def enqueue(
     category: str, source: str, *, now: datetime | None = None
 ) -> BackupRequest:
+    # Different links have disjoint row locks. Serialize snapshot allocation
+    # through the outer commit, then read in a fresh READ COMMITTED statement.
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT pg_advisory_xact_lock(%s)", [SNAPSHOT_LOCK])
     instant = now or timezone.now()
     request, created = BackupRequest.objects.get_or_create(
         category=category,
@@ -92,15 +108,14 @@ def enqueue(
         with transaction.atomic():
             request.payload = _seal(request)
             request.digest = hashlib.sha256(request.payload).hexdigest()
-            # PostgreSQL delivers this hint at commit only, even inside nested savepoints.
-            with connection.cursor() as cursor:
-                cursor.execute("NOTIFY megalogin_backup")
     except Exception:
         # A failed preparation cannot be retried against a different revision.
         request.status = "failed"
         request.next_attempt_at = None
         request.payload = None
     request.save(update_fields=["status", "payload", "digest", "next_attempt_at"])
+    if request.status == "pending":
+        transaction.on_commit(_wake_exporter)
     return request
 
 

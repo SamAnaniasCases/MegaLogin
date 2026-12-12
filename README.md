@@ -83,7 +83,7 @@ uv run --locked python manage.py run_mega_verification --settings=megalogin.conf
 
 ### Configure simulated monthly schedules locally
 
-Use synthetic accounts only. On the dashboard, review any individual schedules awaiting conversion. The preview shows each old date and the first eligible shared date. Confirm once to record elapsed periods as Missed and adopt the shared calendar. Paused accounts stay paused. Choose participation separately for each verified account.
+Use synthetic accounts only. On the dashboard, review any individual schedules awaiting conversion. The preview shows each old date and the first eligible shared date. Confirm to record elapsed periods as Missed and adopt the shared calendar. If a schedule has more than 24 elapsed periods, first confirm a bounded reconciliation of up to 24 periods, then review the refreshed preview before adopting the shared calendar. Paused accounts stay paused. Choose participation separately for each verified account.
 
 The batch starts on the **23rd at 01:00 Asia/Manila** (22nd at 17:00 UTC). Existing participants can run one at a time through the end of the Manila day. Enabling at or after the start joins next month. A recorded attempt or Missed period consumes that month. A late check records missed opportunities without replay. A scoped pass cannot close the batch. Run an unscoped pass to finish outstanding work. The [V-03 waiver](docs/VALIDATION.md#v-03--mega-permission-and-inactivity-credit) covers personal use. Permission, inactivity credit and file retention remain unverified.
 
@@ -103,7 +103,7 @@ uv run --locked python manage.py export_backups --settings=megalogin.config.back
 uv run --locked python manage.py prune_backups --settings=megalogin.config.cleanup
 ```
 
-A pass exports at most 25 requests. PostgreSQL delivers a wake hint on commit to a waiting exporter. Invoke again for a backlog, lost wake or retries due after 5 and 30 minutes. Run cleanup even while idle. Each category keeps the latest three verified snapshots. Automatic and manual copies expire after 60 days even if physical cleanup is delayed. Monthly copies have no age limit. No timer or cloud service is installed. See the [local validation runbook](infra/validation/runbook.md).
+A pass exports at most 25 requests. A failed wake does not discard the saved request. Cleanup retries deletion of an unverified object without changing its failed status. PostgreSQL delivers a wake hint on commit to a waiting exporter. Invoke again for a backlog, lost wake or retries due after 5 and 30 minutes. Run cleanup even while idle. Each category keeps the latest three verified snapshots. Automatic and manual copies expire after 60 days even if physical cleanup is delayed. Monthly copies have no age limit. No timer or cloud service is installed. See the [local validation runbook](infra/validation/runbook.md).
 
 ### Run simulated scheduled MEGA cycles locally
 

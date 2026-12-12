@@ -536,11 +536,11 @@ def calendar_transition(request: HttpRequest) -> HttpResponseBase:
     error = ""
     if request.method == "POST":
         try:
-            confirm_transition(owner, request.POST.get("confirmation", ""))
+            complete = confirm_transition(owner, request.POST.get("confirmation", ""))
         except (ScheduleRevisionConflictError, LiveMegaDisabledError) as exc:
             error = str(exc)
         else:
-            return redirect("dashboard")
+            return redirect("dashboard" if complete else "calendar_transition")
     now = timezone.now()
     rows, confirmation = preview_transition(owner, now)
     return render(
@@ -548,6 +548,7 @@ def calendar_transition(request: HttpRequest) -> HttpResponseBase:
         "activity/calendar_transition.html",
         {
             "rows": rows,
+            "backlog": next((row for row in rows if row.more_elapsed), None),
             "confirmation": confirmation,
             "next": next_shared_slot(now_utc=now),
             "blocked": any(row.blocked for row in rows),
@@ -563,7 +564,7 @@ def calendar_transition(request: HttpRequest) -> HttpResponseBase:
 def backups(request: HttpRequest) -> HttpResponseBase:
     from django.utils import timezone
 
-    from .backup_export import LIFETIME, expired
+    from .backup_export import LIFETIME, PENDING_CLEANUP, expired
     from .models import BackupRequest
 
     now = timezone.now()
@@ -589,7 +590,7 @@ def backups(request: HttpRequest) -> HttpResponseBase:
                     default=None,
                 ),
                 expiry=copies[-1].requested_at + ttl if copies and ttl else None,
-                cleanup=requests.filter(status="deleting").exists(),
+                cleanup=requests.filter(PENDING_CLEANUP).exists(),
             )
         )
     return render(

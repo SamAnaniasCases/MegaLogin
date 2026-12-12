@@ -66,3 +66,77 @@ def test_corruption_and_retry_exhaustion(backup_key, tmp_path):
         assert row.attempts == expected and not row.verified_at
     assert row.status == "failed"
     assert not models.Execution.objects.exists()
+
+
+def test_oversized_snapshot_preserves_business_change(backup_key, monkeypatch):
+    from types import SimpleNamespace
+
+    from megalogin.activity import backup_requests
+
+    owner = _create_owner()
+    public, _ = _generate_keypair_b64()
+    # Exercise the exact encoded-size guard without persisting 20 MB of history.
+    monkeypatch.setattr(
+        backup_requests,
+        "json",
+        SimpleNamespace(dumps=lambda *a, **kw: "x" * 20_000_001),
+    )
+    link = _create_link(owner, public)
+    link.refresh_from_db()
+    request = models.BackupRequest.objects.get()
+    assert request.status == "failed" and request.payload is None
+    assert request.next_attempt_at is None
+
+
+def test_snapshot_field_allowlist_and_category_binding(backup_key):
+    from test_activity_batch import run
+    from test_activity_execution_worker import _setup_scheduled_link
+    from test_backup_requests import unpack
+
+    owner = _create_owner()
+    public, private = _generate_keypair_b64()
+    _setup_scheduled_link(owner, public, private, email="manifest@example.invalid")
+    run(private)
+    row = models.BackupRequest.objects.get(category="monthly")
+    data = unpack(backup_key, row)
+    assert set(data) == {
+        "format",
+        "category",
+        "created",
+        "counts",
+        "object",
+        "links",
+        "history",
+        "items",
+    }
+    assert data["format"] == 1 and data["category"] == row.category
+    assert data["object"] == str(row.object_name)
+    assert data["created"] == row.requested_at.isoformat()
+    assert data["counts"] == {"links": 1, "history": 2, "items": 1}
+    assert set(data["links"][0]) == {
+        "ref",
+        "verification_state",
+        "automation_state",
+        "last_confirmed_signin_at",
+        "credentials_updated_at",
+        "preferred_day",
+        "time_zone",
+        "enabled",
+        "next_due_at",
+        "last_attempted_local_period",
+        "last_successful_scheduled_run_at",
+        "shared",
+    }
+    for event in data["history"]:
+        assert set(event) == {
+            "ref",
+            "kind",
+            "period",
+            "due_at",
+            "finished_at",
+            "signin_outcome",
+            "signout_outcome",
+            "overall_outcome",
+            "stale_credential_result",
+        }
+    assert set(data["items"][0]) == {"ref", "period", "disposition"}

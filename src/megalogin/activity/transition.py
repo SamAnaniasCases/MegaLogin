@@ -25,6 +25,7 @@ from .services import (
     _participation_slot,
 )
 from .worker_service import (
+    _MAX_MISSED_PERIODS_PER_RUN,
     _has_active_operations,
     _is_link_eligible_and_verified,
     reconcile_overdue_schedules,
@@ -37,6 +38,7 @@ class TransitionRow:
     first: datetime | None
     missed: int
     blocked: bool
+    more_elapsed: bool
 
 
 def preview_transition(owner: Owner, now: datetime) -> tuple[list[TransitionRow], str]:
@@ -51,6 +53,7 @@ def preview_transition(owner: Owner, now: datetime) -> tuple[list[TransitionRow]
         due = schedule.next_due_at
         period = schedule.effective_local_period
         missed = 0
+        more_elapsed = False
         blocked = (
             _has_active_operations(link)
             or link.automation_state == MegaLink.AUTOMATION_IN_PROGRESS
@@ -65,8 +68,8 @@ def preview_transition(owner: Owner, now: datetime) -> tuple[list[TransitionRow]
             while due and is_scheduled_day_elapsed(
                 due_at_utc=due, time_zone=schedule.time_zone, now_utc=now
             ):
-                if missed >= 24:
-                    blocked = True
+                if missed >= _MAX_MISSED_PERIODS_PER_RUN:
+                    more_elapsed = True
                     break
                 if period == slot.effective_local_period:
                     slot = next_shared_slot(now_utc=slot.utc_datetime)
@@ -77,8 +80,9 @@ def preview_transition(owner: Owner, now: datetime) -> tuple[list[TransitionRow]
                 )
                 due, period = following.utc_datetime, following.effective_local_period
                 missed += 1
-            first = slot.local_datetime
-        rows.append(TransitionRow(schedule, first, missed, blocked))
+            if not more_elapsed:
+                first = slot.local_datetime
+        rows.append(TransitionRow(schedule, first, missed, blocked, more_elapsed))
         evidence.append(
             (
                 link.pk,
@@ -93,6 +97,7 @@ def preview_transition(owner: Owner, now: datetime) -> tuple[list[TransitionRow]
                 first,
                 missed,
                 blocked,
+                more_elapsed,
             )
         )
     return rows, salted_hmac(
@@ -101,9 +106,12 @@ def preview_transition(owner: Owner, now: datetime) -> tuple[list[TransitionRow]
 
 
 @transaction.atomic
-def confirm_transition(owner: Owner, confirmation: str) -> None:
+def confirm_transition(owner: Owner, confirmation: str) -> bool:
+    """Return whether conversion is complete or needs another owner review."""
     _ensure_simulated_scheduling_only()
-    Owner.objects.select_for_update().get(pk=owner.pk)
+    # Serialize confirmations while allowing a concurrent link creator holding
+    # the snapshot lock to check its owner foreign key at commit.
+    Owner.objects.select_for_update(no_key=True).get(pk=owner.pk)
     list(MegaLink.objects.select_for_update().filter(owner=owner).order_by("pk"))
     list(
         Schedule.objects.select_for_update()
@@ -113,13 +121,22 @@ def confirm_transition(owner: Owner, confirmation: str) -> None:
     now = timezone.now()
     rows, current = preview_transition(owner, now)
     if not rows:
-        return
+        return True
     if not constant_time_compare(confirmation, current) or any(
         row.blocked for row in rows
     ):
         raise ScheduleRevisionConflictError(
             "Review the updated dates after pending work finishes."
         )
+    for row in rows:
+        if row.more_elapsed:
+            # One explicit page of history only. Keep every calendar inactive
+            # until the owner reviews the refreshed dates and confirms again.
+            reconcile_overdue_schedules(
+                now_utc=now, link_id=row.schedule.link_id, legacy=True
+            )
+            changed()
+            return False
     calendar, _ = SharedCalendar.objects.get_or_create(
         owner=owner,
         defaults={
@@ -143,3 +160,4 @@ def confirm_transition(owner: Owner, confirmation: str) -> None:
         schedule.schedule_revision += 1
         schedule.save()
     changed()
+    return True

@@ -492,6 +492,7 @@ class BackupRequest(models.Model):
     object_name = models.UUIDField(default=uuid.uuid4, unique=True)
     digest = models.CharField(max_length=64, blank=True)
     payload = models.BinaryField(null=True)
+    cleanup_pending = models.BooleanField(default=False)
 
     class Meta:
         constraints = [

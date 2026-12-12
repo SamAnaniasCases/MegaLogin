@@ -15,6 +15,8 @@ from .models import BackupRequest
 
 LIFETIME = timedelta(days=60)
 EXPORT_LOCK = 472302
+MAX_ATTEMPTS = 3
+PENDING_CLEANUP = Q(status="deleting") | Q(status="failed", cleanup_pending=True)
 
 
 def expired(now: datetime) -> Q:
@@ -34,14 +36,18 @@ def _retire(store: Storage, now: datetime) -> None:
         )
         rows.filter(pk__in=older).update(status="deleting")
     for row in (
-        rows.filter(status="deleting").only("pk", "object_name").order_by("pk")[:100]
+        rows.filter(PENDING_CLEANUP)
+        .only("pk", "object_name", "status")
+        .order_by("pk")[:100]
     ):
         try:
             store.delete(row.object_name)
         except (OSError, ValueError):
             continue
-        row.status = "expired"
-        row.save(update_fields=["status"])
+        if row.status == "deleting":
+            row.status = "expired"
+        row.cleanup_pending = False
+        row.save(update_fields=["status", "cleanup_pending"])
 
 
 def prune(store: Storage, *, now: datetime | None = None) -> None:
@@ -52,7 +58,7 @@ def prune(store: Storage, *, now: datetime | None = None) -> None:
 
 
 @transaction.atomic
-def _claim(now: datetime) -> BackupRequest | None:
+def _claim(now: datetime) -> tuple[BackupRequest, bool] | None:
     row = (
         BackupRequest.objects.select_for_update(skip_locked=True)
         .filter(status__in=["pending", "retry", "running"], next_attempt_at__lte=now)
@@ -61,14 +67,25 @@ def _claim(now: datetime) -> BackupRequest | None:
     )
     if not row:
         return None
-    # A crashed writer may have committed the object before losing its acknowledgement.
-    if row.status != "running":
+    stale = row.status == "running"
+    if not stale:
         row.attempts += 1
     row.claim = uuid.uuid4()
     row.status = "running"
     row.next_attempt_at = now + timedelta(minutes=15)
     row.save(update_fields=["attempts", "status", "claim", "next_attempt_at"])
-    return row
+    return row, stale
+
+
+def _verify_object(store: Storage, row: BackupRequest) -> bool:
+    try:
+        if hashlib.sha256(store.read(row.object_name)).hexdigest() == row.digest:
+            return True
+        store.delete(row.object_name)
+    except Exception:
+        # A missing or unreadable object cannot count as verified.
+        return False
+    return False
 
 
 def _write(store: Storage, row: BackupRequest) -> bool:
@@ -82,13 +99,10 @@ def _write(store: Storage, row: BackupRequest) -> bool:
             store.create(row.object_name, payload)
         except FileExistsError:
             pass
-        if hashlib.sha256(store.read(row.object_name)).hexdigest() == row.digest:
-            return True
-        store.delete(row.object_name)
+        return _verify_object(store, row)
     except Exception:
         # Never forward provider diagnostics to the owner or logs.
         return False
-    return False
 
 
 def drain(store: Storage, *, now: datetime | None = None) -> int:
@@ -99,14 +113,24 @@ def drain(store: Storage, *, now: datetime | None = None) -> int:
             return 0
         _retire(store, now or timezone.now())
         for _ in range(25):
-            row = _claim(now or timezone.now())
-            if row is None:
+            claimed = _claim(now or timezone.now())
+            if claimed is None:
                 break
-            ok = _write(store, row)
-            finished = now or timezone.now()
+            row, stale = claimed
             current = BackupRequest.objects.filter(
                 pk=row.pk, claim=row.claim, status="running"
             )
+            # Recover a lost acknowledgement even on the last attempt. Persist
+            # the cost of each additional write before leaving for storage.
+            ok = stale and _verify_object(store, row)
+            if not ok and stale and row.attempts < MAX_ATTEMPTS:
+                row.attempts += 1
+                if not current.update(attempts=row.attempts):
+                    continue
+                stale = False
+            if not stale:
+                ok = _write(store, row)
+            finished = now or timezone.now()
             if ok:
                 successful += current.update(
                     status="verified",
@@ -115,14 +139,18 @@ def drain(store: Storage, *, now: datetime | None = None) -> int:
                     next_attempt_at=None,
                     claim=None,
                 )
-            elif row.attempts < 3:
+            elif row.attempts < MAX_ATTEMPTS:
                 delay = timedelta(minutes=5 if row.attempts == 1 else 30)
                 current.update(
                     status="retry", next_attempt_at=finished + delay, claim=None
                 )
             else:
                 current.update(
-                    status="failed", payload=None, next_attempt_at=None, claim=None
+                    status="failed",
+                    cleanup_pending=True,
+                    payload=None,
+                    next_attempt_at=None,
+                    claim=None,
                 )
             _retire(store, finished)
     return successful

@@ -510,6 +510,18 @@ def save_mega_link_schedule(
                 schedule=schedule,
                 allow_in_progress=already_enabled,
             )
+            # An unchanged save must leave the worker's claimed revision intact.
+            if (
+                schedule is not None
+                and already_enabled
+                and link.automation_state == MegaLink.AUTOMATION_IN_PROGRESS
+                and Execution.objects.filter(
+                    link=link,
+                    kind=Execution.KIND_SCHEDULED,
+                    status=Execution.STATUS_RUNNING,
+                ).exists()
+            ):
+                return link, schedule
             slot = _participation_slot(link, schedule, effective_now)
             next_due_at: datetime | None = slot.utc_datetime
             effective_local_period = slot.effective_local_period
