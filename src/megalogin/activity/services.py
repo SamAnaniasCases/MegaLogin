@@ -10,7 +10,7 @@ from typing import cast
 from zoneinfo import ZoneInfo
 
 from django.conf import settings
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.utils import timezone
 
 from megalogin.accounts.models import Owner
@@ -23,7 +23,7 @@ from megalogin.activity.calendar import (
     validate_preferred_day,
 )
 from megalogin.activity.models import Execution, Schedule
-from megalogin.mega.models import MegaLink
+from megalogin.mega.models import MegaLink, MegaVerificationAttempt
 from megalogin.mega.provider import LiveMegaDisabledError
 from megalogin.mega.services import MegaLinkError, MegaLinkNotFoundError
 
@@ -39,6 +39,7 @@ _UNCONFIGURED_SCHEDULE_MESSAGE = (
 _REVISION_CONFLICT_MESSAGE = (
     "This schedule changed elsewhere. Review the updated preview and try again."
 )
+_ACTIVE_EXECUTION_CONSTRAINT = "activity_exec_one_active_per_link"
 
 
 class ScheduleError(MegaLinkError):
@@ -55,6 +56,18 @@ class ScheduleEnablementBlockedError(ScheduleError):
 
 class ScheduleRevisionConflictError(ScheduleError):
     """Raised when expected_revision does not match the current schedule revision."""
+
+
+class ManualTestError(MegaLinkError):
+    """Base error for manual MEGA sign-in/sign-out test operations."""
+
+
+class ManualTestBlockedError(ManualTestError):
+    """Raised when a manual test cannot be queued under current link gates."""
+
+
+class ManualTestAlreadyInProgressError(ManualTestError):
+    """Raised when a link already has an active authentication operation."""
 
 
 @dataclass(frozen=True)
@@ -245,6 +258,36 @@ def latest_scheduled_executions_by_link_id(
         .distinct("link_id")
     )
     return {execution.link_id: execution for execution in executions}
+
+
+def latest_executions_by_link_id(
+    link_ids: Collection[uuid.UUID],
+) -> tuple[dict[uuid.UUID, Execution], dict[uuid.UUID, Execution]]:
+    """Return (latest_scheduled, latest_manual_test) Executions per link_id in one DISTINCT ON query."""
+    if not link_ids:
+        return {}, {}
+    executions = (
+        Execution.objects.filter(link_id__in=list(link_ids))
+        .order_by("link_id", "kind", "-created_at", "-id")
+        .distinct("link_id", "kind")
+    )
+    scheduled_by_link_id: dict[uuid.UUID, Execution] = {}
+    manual_by_link_id: dict[uuid.UUID, Execution] = {}
+    for execution in executions:
+        if execution.kind == Execution.KIND_SCHEDULED:
+            scheduled_by_link_id[execution.link_id] = execution
+        elif execution.kind == Execution.KIND_MANUAL_TEST:
+            manual_by_link_id[execution.link_id] = execution
+    return scheduled_by_link_id, manual_by_link_id
+
+
+def _is_active_execution_integrity_error(exc: IntegrityError) -> bool:
+    cause = exc.__cause__
+    diag = getattr(cause, "diag", None)
+    diag_constraint_name = getattr(diag, "constraint_name", None)
+    if diag_constraint_name == _ACTIVE_EXECUTION_CONSTRAINT:
+        return True
+    return _ACTIVE_EXECUTION_CONSTRAINT in str(exc)
 
 
 def cancel_queued_executions_for_locked_link(
@@ -699,3 +742,103 @@ def suspend_schedule_for_locked_link(
         reason=reason,
     )
     return schedule
+
+
+def _validate_manual_test_link_eligibility(link: MegaLink) -> None:
+    if link.eligibility_confirmed_at is None:
+        raise ManualTestBlockedError(
+            "Confirm personal account eligibility before running a manual test."
+        )
+
+    if (
+        link.verification_state != MegaLink.VERIFICATION_VERIFIED
+        or link.verified_at is None
+        or link.verified_credential_version != link.current_credential_version
+    ):
+        if link.verification_state == MegaLink.VERIFICATION_AUTH_REQUIRED:
+            raise ManualTestBlockedError(
+                "Account verification requires additional authentication (F-03) "
+                "before running a manual test."
+            )
+        raise ManualTestBlockedError(
+            "Verify the current MEGA credentials (F-03) before running a manual test."
+        )
+
+
+def request_manual_mega_test(
+    owner: Owner,
+    *,
+    link_id: uuid.UUID,
+) -> Execution:
+    """Queue a simulated manual sign-in/sign-out test for a verified, eligible link."""
+    _ensure_simulated_scheduling_only()
+
+    with transaction.atomic():
+        # Strict global lock ordering: MegaLink -> Schedule -> Execution -> MegaVerificationAttempt
+        link = (
+            MegaLink.objects.select_for_update().filter(owner=owner, pk=link_id).first()
+        )
+        if link is None:
+            raise MegaLinkNotFoundError("Linked MEGA account was not found.")
+
+        _validate_manual_test_link_eligibility(link)
+
+        active_execution_kinds = set(
+            Execution.objects.filter(
+                link=link,
+                status__in=[Execution.STATUS_QUEUED, Execution.STATUS_RUNNING],
+            ).values_list("kind", flat=True)
+        )
+        if (
+            Execution.KIND_SCHEDULED in active_execution_kinds
+            or link.automation_state == MegaLink.AUTOMATION_IN_PROGRESS
+        ):
+            raise ManualTestAlreadyInProgressError(
+                "A scheduled MEGA run is currently in progress for this account. "
+                "Wait for it to finish before starting a manual test."
+            )
+        if Execution.KIND_MANUAL_TEST in active_execution_kinds:
+            raise ManualTestAlreadyInProgressError(
+                "A manual test is already in progress for this account. "
+                "Wait for it to finish before trying again."
+            )
+
+        if MegaVerificationAttempt.objects.filter(
+            link=link,
+            status__in=[
+                MegaVerificationAttempt.STATUS_QUEUED,
+                MegaVerificationAttempt.STATUS_RUNNING,
+            ],
+        ).exists():
+            raise ManualTestAlreadyInProgressError(
+                "A verification attempt is currently in progress for this account. "
+                "Wait for it to finish before starting a manual test."
+            )
+
+        try:
+            with transaction.atomic():
+                execution = Execution.objects.create(
+                    link=link,
+                    kind=Execution.KIND_MANUAL_TEST,
+                    effective_local_period="",
+                    due_at=None,
+                    credential_version=link.current_credential_version,
+                    schedule_revision=None,
+                    status=Execution.STATUS_QUEUED,
+                )
+        except IntegrityError as exc:
+            if _is_active_execution_integrity_error(exc):
+                raise ManualTestAlreadyInProgressError(
+                    "A manual test is already in progress for this account. "
+                    "Wait for it to finish before trying again."
+                ) from exc
+            raise
+
+    logger.info(
+        "event=mega_manual_test_requested owner_id=%s link_id=%s execution_id=%s credential_version=%s",
+        owner.pk,
+        link.pk,
+        execution.pk,
+        execution.credential_version,
+    )
+    return execution

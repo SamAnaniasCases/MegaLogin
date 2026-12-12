@@ -31,6 +31,11 @@
         {{ verification_error }}
       </div>
     {% endif %}
+    {% if manual_test_error %}
+      <div class="alert alert-danger" role="alert">
+        {{ manual_test_error }}
+      </div>
+    {% endif %}
     <p>Live automation is disabled. For now, sign in to MEGA manually.</p>
     <div class="d-flex flex-wrap align-items-center gap-2 mt-4">
       <a class="btn btn-outline-secondary" href="{% url 'password_change' %}">Change password</a>
@@ -122,6 +127,46 @@
                         {% endif %}
                       </dd>
                     {% endif %}
+                    {% if entry.latest_manual_test %}
+                      <dt class="col-sm-4">Latest manual test</dt>
+                      <dd class="col-sm-8">
+                        <div>
+                          <strong>{{ entry.manual_status_label }}</strong>
+                          {% if entry.manual_outcome_label != entry.manual_status_label %}
+                            <span class="badge text-bg-{% if entry.manual_alert_level == 'danger' %}danger{% elif entry.manual_alert_level == 'warning' %}warning{% elif entry.manual_alert_level == 'success' %}success{% else %}secondary{% endif %}">{{ entry.manual_outcome_label }}</span>
+                          {% endif %}
+                          {% if entry.manual_timestamp_text %}
+                            <span class="text-body-secondary">({{ entry.manual_timestamp_text }})</span>
+                          {% endif %}
+                        </div>
+                        <div class="small text-body-secondary mt-1">
+                          Manual test · <code>MEGA_MODE=simulated</code>
+                        </div>
+                        <div class="small text-body-secondary mt-1">
+                          Sign-in: {{ entry.manual_signin_label }} · Sign-out: {{ entry.manual_signout_label }}
+                        </div>
+                        {% if entry.manual_stale_notice %}
+                          <div class="alert alert-secondary py-2 px-3 mt-2 mb-0" role="status">
+                            {{ entry.manual_stale_notice }}
+                          </div>
+                        {% endif %}
+                        {% if entry.manual_open_session_warning %}
+                          <div class="alert alert-warning py-2 px-3 mt-2 mb-0" role="alert">
+                            {{ entry.manual_open_session_warning_message }}
+                          </div>
+                        {% endif %}
+                        {% if entry.manual_guidance_message and entry.manual_guidance_message != entry.manual_open_session_warning_message %}
+                          <div class="alert alert-{{ entry.manual_alert_level }} py-2 px-3 mt-2 mb-0" role="{% if entry.manual_alert_level == 'danger' or entry.manual_alert_level == 'warning' %}alert{% else %}status{% endif %}">
+                            {{ entry.manual_guidance_message }}
+                          </div>
+                        {% endif %}
+                        {% if entry.manual_show_manual_mega_link %}
+                          <div class="mt-2">
+                            <a href="https://mega.nz/login" rel="noopener noreferrer" target="_blank">Sign in directly through MEGA</a>
+                          </div>
+                        {% endif %}
+                      </dd>
+                    {% endif %}
                     {% if entry.latest_attempt %}
                       <dt class="col-sm-4">Latest verification</dt>
                       <dd class="col-sm-8">
@@ -160,8 +205,14 @@
                   <div class="d-flex flex-wrap gap-2">
                     <form method="post" action="{% url 'mega_link_verify' link.pk %}" class="m-0">
                       {% csrf_token %}
-                      <button type="submit" class="btn btn-primary btn-sm"{% if entry.has_active_attempt %} disabled{% endif %}>{{ entry.verify_button_label }}</button>
+                      <button type="submit" class="btn btn-primary btn-sm"{% if entry.verify_button_disabled %} disabled{% endif %}>{{ entry.verify_button_label }}</button>
                     </form>
+                    {% if entry.show_test_now_button %}
+                      <form method="post" action="{% url 'mega_link_test' link.pk %}" class="m-0">
+                        {% csrf_token %}
+                        <button type="submit" class="btn btn-outline-primary btn-sm"{% if entry.test_now_disabled %} disabled{% endif %}>{{ entry.test_now_button_label }}</button>
+                      </form>
+                    {% endif %}
                     <a class="btn btn-outline-primary btn-sm" href="{% url 'mega_link_schedule' link.pk %}">{% if entry.has_schedule %}Edit schedule{% else %}Configure schedule{% endif %}</a>
                     {% if entry.can_enable_schedule %}
                       <a class="btn btn-outline-success btn-sm" href="{% url 'mega_link_schedule_enable' link.pk %}">Enable schedule</a>

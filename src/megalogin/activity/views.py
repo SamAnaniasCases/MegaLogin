@@ -16,6 +16,8 @@ from megalogin.activity.calendar import InvalidScheduleInputError
 from megalogin.activity.forms import ScheduleEditForm, ScheduleEnableConfirmForm
 from megalogin.activity.models import Schedule
 from megalogin.activity.services import (
+    ManualTestAlreadyInProgressError,
+    ManualTestBlockedError,
     ScheduleEnablementBlockedError,
     ScheduleNotConfiguredError,
     SchedulePreview,
@@ -24,6 +26,7 @@ from megalogin.activity.services import (
     enable_mega_link_schedule,
     get_owner_link_schedule,
     preview_mega_link_schedule,
+    request_manual_mega_test,
     save_mega_link_schedule,
 )
 from megalogin.mega.provider import LiveMegaDisabledError
@@ -413,3 +416,34 @@ def link_schedule_disable_view(
     except MegaLinkNotFoundError as exc:
         raise Http404("Linked MEGA account was not found.") from exc
     return redirect(f"{reverse('dashboard')}?mega=schedule_disabled")
+
+
+@no_store
+@owner_required
+@require_POST
+def link_manual_test_view(
+    request: HttpRequest,
+    link_id: uuid.UUID,
+) -> HttpResponseBase:
+    """Queue a simulated manual sign-in/sign-out test for one linked MEGA account."""
+    owner = _require_owner()
+    try:
+        request_manual_mega_test(owner, link_id=link_id)
+    except MegaLinkNotFoundError as exc:
+        raise Http404("Linked MEGA account was not found.") from exc
+    except (
+        ManualTestBlockedError,
+        ManualTestAlreadyInProgressError,
+        LiveMegaDisabledError,
+    ) as exc:
+        return render(
+            request,
+            "accounts/dashboard.html",
+            build_dashboard_context(
+                request,
+                owner=owner,
+                manual_test_error=str(exc),
+            ),
+            status=409,
+        )
+    return redirect(f"{reverse('dashboard')}?mega=manual_test_queued")
