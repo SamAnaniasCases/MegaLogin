@@ -282,6 +282,16 @@ def test_confirmed_dates_diverge(monkeypatch, owner_key, scenario):
             "completed",
             "unconfirmed",
             "unknown",
+            "unconfirmed",
+            "worker_interrupted",
+            False,
+            "Unconfirmed",
+            True,
+        ),
+        (
+            "completed",
+            "unconfirmed",
+            "unknown",
             "not_attempted",
             "synthetic_private_value",
             False,
@@ -320,6 +330,8 @@ def test_stage_evidence(
     assert bool(display.closure_warning) is warning
     if expected and expected != "Successful":
         assert display.reason and display.action
+    if code == "worker_interrupted":
+        assert display.reason == "The worker stopped before confirming the outcome."
     if stale:
         assert "superseded" in display.reason.lower()
     if code:

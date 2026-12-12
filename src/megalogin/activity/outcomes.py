@@ -140,9 +140,9 @@ def describe_outcome(row: Execution | MegaVerificationAttempt) -> OutcomeDisplay
         overall = _completed_outcome(row)
         if overall == "Unconfirmed":
             reason, action = _UNCERTAIN
-            if (
-                row.failure_code == "worker_interrupted"
-                and row.signin_outcome == Execution.SIGNIN_NOT_ATTEMPTED
+            if row.failure_code == "worker_interrupted" and row.signin_outcome in (
+                Execution.SIGNIN_NOT_ATTEMPTED,
+                Execution.SIGNIN_UNKNOWN,
             ):
                 reason, action = _FAILURE_GUIDANCE["worker_interrupted"]
         elif overall != "Successful":
