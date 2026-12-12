@@ -10,6 +10,7 @@ from django.db import IntegrityError, transaction
 from django.utils import timezone
 
 from megalogin.accounts.models import Owner
+from megalogin.activity.history import owner_activity_links, retained_attempts
 from megalogin.activity.models import Execution, Schedule
 from megalogin.mega.crypto import (
     CredentialEncryptionConfigError,
@@ -89,8 +90,9 @@ def _latest_attempts_by_link_id(
     links: list[MegaLink],
 ) -> dict[uuid.UUID, MegaVerificationAttempt]:
     latest_attempts = (
-        MegaVerificationAttempt.objects.filter(link_id__in=[link.pk for link in links])
-        .order_by("link_id", "-requested_at", "-id")
+        retained_attempts()
+        .filter(link_id__in=[link.pk for link in links])
+        .order_by("link_id", "-active_work", "-observed_at", "-id")
         .distinct("link_id")
     )
     return {attempt.link_id: attempt for attempt in latest_attempts}
@@ -110,11 +112,7 @@ def list_owner_mega_links_with_latest_verification(
 def list_owner_mega_links_for_dashboard(
     owner: Owner,
 ) -> list[tuple[MegaLink, MegaVerificationAttempt | None, Schedule | None]]:
-    links = list(
-        MegaLink.objects.filter(owner=owner)
-        .select_related("schedule")
-        .order_by("created_at", "id")
-    )
+    links = list(owner_activity_links(owner))
     if not links:
         return []
 

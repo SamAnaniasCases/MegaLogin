@@ -12,6 +12,7 @@ from django.db.models import QuerySet
 from django.utils import timezone
 
 from megalogin.activity.checks import check_notice_mode
+from megalogin.activity.history import history_cutoff
 from megalogin.activity.models import MAX_NOTICE_ATTEMPTS, Execution, Notice
 from megalogin.activity.outcomes import describe_outcome
 from megalogin.mega.checks import check_credential_encryption_config
@@ -93,12 +94,12 @@ def _render(notice: Notice) -> NoticeMessage:
     )
 
 
-def _eligible_notices(link_id: UUID | None) -> QuerySet[Notice]:
+def _eligible_notices(link_id: UUID | None, now_utc: datetime) -> QuerySet[Notice]:
     notices = Notice.objects.filter(
         channel=Notice.CHANNEL_SIMULATED,
         execution__kind=Execution.KIND_SCHEDULED,
         execution__status=Execution.STATUS_COMPLETED,
-        execution__finished_at__isnull=False,
+        execution__finished_at__gte=history_cutoff(now_utc),
     )
     if link_id is not None:
         notices = notices.filter(execution__link_id=link_id)
@@ -132,7 +133,7 @@ def reconcile_stale_notice_claims(
 def _claim_next(*, now_utc: datetime, link_id: UUID | None) -> Notice | None:
     with transaction.atomic():
         notice = (
-            _eligible_notices(link_id)
+            _eligible_notices(link_id, now_utc)
             .select_for_update(skip_locked=True, of=("self",))
             .filter(next_attempt_at__lte=now_utc)
             .order_by("next_attempt_at", "id")
