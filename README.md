@@ -24,6 +24,10 @@ $env:POSTGRES_PASSWORD = (uv run --locked python -c "import secrets; print(secre
 $env:DJANGO_SECRET_KEY = (uv run --locked python -c "import secrets; print(secrets.token_urlsafe(64))")
 $env:CREDENTIAL_PUBLIC_KEY = (uv run --locked python -c "import base64; from nacl.public import PrivateKey; print(base64.b64encode(bytes(PrivateKey.generate().public_key)).decode())")
 $env:CREDENTIAL_KEY_VERSION = "local-v1"
+$env:MEGA_MODE = "simulated"
+$env:MEGA_LIVE_ENABLED = "false"
+$env:MEGA_SCHEDULING_ENABLED = "false"
+$env:NOTICE_MODE = "simulated"
 ```
 
 Start the database, apply migrations, bootstrap the single owner account (first run on a fresh database), run checks, and start the loopback-only development server. The `--insecure` option lets Django serve local static files with debug disabled.
@@ -57,17 +61,20 @@ Bootstrap 5.3.8 CSS and its MIT license are vendored in `src/megalogin/static/ve
 
 ### Test simulated MEGA verification locally
 
-To exercise simulated MEGA account verification end to end, generate a matching X25519 keypair once, put only `CREDENTIAL_PUBLIC_KEY` (and `CREDENTIAL_KEY_VERSION`) in the web shell, and keep `CREDENTIAL_PRIVATE_KEY` in a separate worker shell (never set `CREDENTIAL_PRIVATE_KEY` on the web process):
+To test synthetic links end to end, prepare a separate worker PowerShell window with the same `POSTGRES_PASSWORD` and `DJANGO_SECRET_KEY` as the web shell. Leave `CREDENTIAL_PUBLIC_KEY` and `CREDENTIAL_KEY_VERSION` unset in the worker. Generate an ephemeral X25519 keypair there before starting the web server or linking any synthetic account. The second command prints only the public key.
 
 ```powershell
-# Generate a matching ephemeral keypair (put PUBLIC in the web shell and PRIVATE in the worker shell)
-uv run --locked python -c "import base64; from nacl.public import PrivateKey; k = PrivateKey.generate(); print('PUBLIC =', base64.b64encode(bytes(k.public_key)).decode()); print('PRIVATE =', base64.b64encode(bytes(k)).decode())"
+$env:CREDENTIAL_PRIVATE_KEY = (uv run --locked python -c "import base64; from nacl.public import PrivateKey; print(base64.b64encode(bytes(PrivateKey.generate())).decode())")
+uv run --locked python -c "import base64, os; from nacl.public import PrivateKey; k = PrivateKey(base64.b64decode(os.environ['CREDENTIAL_PRIVATE_KEY'])); print(base64.b64encode(bytes(k.public_key)).decode())"
 ```
 
-After queuing verification for a linked account in the dashboard, open a separate PowerShell window with `POSTGRES_PASSWORD`, `DJANGO_SECRET_KEY`, and `CREDENTIAL_PRIVATE_KEY` set (and without `CREDENTIAL_PUBLIC_KEY` or `CREDENTIAL_KEY_VERSION`) and run the simulated verification worker:
+In the web shell, replace the scaffold's `CREDENTIAL_PUBLIC_KEY` with that output and keep `CREDENTIAL_KEY_VERSION` set. Start the web server with this public key and keep the worker window open for all simulations. After queuing verification on the dashboard, run the following in the worker window.
 
 ```powershell
 $env:MEGA_MODE = "simulated"
+$env:MEGA_LIVE_ENABLED = "false"
+$env:MEGA_SCHEDULING_ENABLED = "false"
+$env:NOTICE_MODE = "simulated"
 uv run --locked python manage.py check --settings=megalogin.config.worker
 uv run --locked python manage.py run_mega_verification --settings=megalogin.config.worker
 # Optional: simulate a specific outcome (e.g. confirmed, invalid_credentials, mfa_required, signout_unconfirmed)
@@ -76,7 +83,7 @@ uv run --locked python manage.py run_mega_verification --settings=megalogin.conf
 
 ### Configure simulated monthly schedules locally
 
-Once a linked MEGA account is verified on `/dashboard/`, click **Configure schedule** (or **Edit schedule**) to pick a preferred day of the month (`1–31`) and an IANA time zone (`zoneinfo`, backed by `tzdata`), preview the exact effective next run (local time at `09:00`, UTC equivalent, and any short-month clamping or DST adjustments), and optionally enable the simulated schedule. Live MEGA access and live scheduling remain disabled (`MEGA_MODE=simulated`, `MEGA_LIVE_ENABLED=false`, `MEGA_SCHEDULING_ENABLED=false`, enforced by `megalogin.mega.E004`) while MEGA policy confirmation (V-03) is open.
+Once a linked MEGA account is verified on `/dashboard/`, click **Configure schedule** (or **Edit schedule**) to pick a preferred day of the month (`1–31`) and an IANA time zone (`zoneinfo`, backed by `tzdata`), preview the exact effective next run (local time at `09:00`, UTC equivalent, and any short-month clamping or DST adjustments), and optionally enable the simulated schedule. Live MEGA access and live scheduling remain disabled throughout Phase 5. The owner waived the [V-03 confirmation gate](docs/VALIDATION.md#v-03--mega-permission-and-inactivity-credit) for personal use. Permission and inactivity credit remain unverified.
 
 ### Run simulated scheduled MEGA cycles locally
 
@@ -105,6 +112,36 @@ uv run --locked python manage.py run_manual_mega_tests --settings=megalogin.conf
 ```
 
 `run_manual_mega_tests` leaves the monthly schedule's next planned run (on normal and transient-error runs) and last successful scheduled run unchanged (adverse or interrupted runs safely pause an enabled schedule without touching scheduled history), refuses to run outside `megalogin.config.worker` or when live MEGA or live scheduling is enabled, and keeps live MEGA disabled throughout Phase 5 (simulated success does not prove MEGA inactivity credit).
+
+### Read activity and scheduled issues
+
+Choose **View activity** on an account or **All activity** to filter the last 12 months by account, activity type or scheduled issues. **Current status** shows verification and automation separately. If automation is paused, follow the reason shown before re-enabling it. A historical result can describe earlier credentials.
+
+| Result | What MegaLogin observed in simulation |
+| --- | --- |
+| Successful | Sign-in to the intended account and sign-out both succeeded. |
+| Partial | Sign-in succeeded but closure failed or could not be confirmed. A session may still be open. Review active sessions directly in MEGA. |
+| Failed | The attempt failed, for example after a rejection, a challenge or an account mismatch. Read both stages. |
+| Missed | The scheduled local day passed without an attempt. Neither stage ran. |
+| Unconfirmed | The worker lacks a reliable result, for example after an interruption. |
+
+**Last confirmed sign-in** includes verification, manual tests and scheduled runs, even a partial result. **Last successful scheduled run** advances only after a qualifying scheduled cycle confirms both stages. A miss changes neither date. Queued, running and cancelled work appears separately.
+
+### Capture simulated notices and prune activity
+
+Missed, failed, partial and unconfirmed scheduled runs create attention notices. The scheduled command also checks for due notices. For an independent pass, run these commands from the isolated worker shell above, even with the website closed. Use only synthetic accounts and a disposable local database.
+
+```powershell
+$env:NOTICE_MODE = "simulated"
+uv run --locked python manage.py deliver_owner_notices --settings=megalogin.config.worker
+uv run --locked python manage.py prune_activity_history --settings=megalogin.config.worker
+```
+
+- Each capture pass handles up to 25 items. **Pending capture** awaits a worker. **Captured in simulation** records local capture only. No email or other external message is sent, and capture does not resolve the underlying issue.
+- For due notices, use `--scenario=rejected` to see **Capture failed**. A later pass can retry after 5 minutes, then 30 minutes after the second rejection, with three attempts total. `--scenario=uncertain` or a claim abandoned for 15 minutes produces **Capture unconfirmed** on processing or recovery. The worker never retries an ambiguous capture or repeats sign-in to deliver a notice. Use `--now` with an offset-aware timestamp to advance simulated time. Nothing retries while workers are stopped.
+- Pruning removes up to 100 expired terminal activity records per pass and their notices. It preserves active claims, protected schedule periods and the separate confirmation dates. Run again for larger backlogs. Removing a link deletes its history and notices immediately.
+
+Keep an independent reminder to [sign in directly through MEGA](https://mega.nz/login). Act promptly if a run is missed or uncertain. These observations cannot establish MEGA inactivity credit or file retention. External receipt, timely alerts during worker outages, independent monitoring and hosting costs still need verification before release.
 
 ## Verify a pull request
 
