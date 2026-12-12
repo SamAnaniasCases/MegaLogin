@@ -8,6 +8,7 @@ _KIND_LABELS = {
     Execution.KIND_SCHEDULED: "Scheduled run",
 }
 _STATUS_LABELS = dict(Execution.STATUS_CHOICES)
+_OVERALL_LABELS = dict(Execution.OVERALL_OUTCOME_CHOICES)
 _SIGNIN_LABELS = dict(Execution.SIGNIN_OUTCOME_CHOICES)
 _SIGNOUT_LABELS = dict(Execution.SIGNOUT_OUTCOME_CHOICES)
 
@@ -93,37 +94,42 @@ class OutcomeDisplay:
     closure_warning: str
 
 
-def _completed_outcome(row: Execution | MegaVerificationAttempt) -> str:
+def classify_completed_outcome(row: Execution | MegaVerificationAttempt) -> str:
+    """Return the stable overall outcome code supported by the recorded stages."""
     code = row.failure_code
     if row.signin_outcome == Execution.SIGNIN_UNKNOWN:
-        return "Unconfirmed"
+        return Execution.OUTCOME_UNCONFIRMED
     if code and code not in _FAILURE_GUIDANCE:
-        return "Unconfirmed"
+        return Execution.OUTCOME_UNCONFIRMED
     if code in ("worker_interrupted", "unknown_error"):
-        return "Unconfirmed"
+        return Execution.OUTCOME_UNCONFIRMED
     if code in _FAILURE_SIGNIN_STAGES:
         return (
-            "Failed"
+            Execution.OUTCOME_FAILED
             if row.signin_outcome == _FAILURE_SIGNIN_STAGES[code]
-            else "Unconfirmed"
+            else Execution.OUTCOME_UNCONFIRMED
         )
     if row.overall_outcome == Execution.OUTCOME_MISSED:
-        return "Missed"
+        return Execution.OUTCOME_MISSED
     if (
         row.signin_outcome == Execution.SIGNIN_CONFIRMED
         and code in _MATCHED_SIGNIN_CODES
     ):
         if row.signout_outcome == Execution.SIGNOUT_CONFIRMED:
             if row.overall_outcome == Execution.OUTCOME_SUCCESSFUL and not code:
-                return "Successful"
-            return "Unconfirmed"
-        return "Partial" if row.signout_outcome in _SIGNOUT_LABELS else "Unconfirmed"
+                return Execution.OUTCOME_SUCCESSFUL
+            return Execution.OUTCOME_UNCONFIRMED
+        return (
+            Execution.OUTCOME_PARTIAL
+            if row.signout_outcome in _SIGNOUT_LABELS
+            else Execution.OUTCOME_UNCONFIRMED
+        )
     if row.signin_outcome in (
         Execution.SIGNIN_AUTH_REQUIRED,
         Execution.SIGNIN_REJECTED,
     ):
-        return "Failed"
-    return "Unconfirmed"
+        return Execution.OUTCOME_FAILED
+    return Execution.OUTCOME_UNCONFIRMED
 
 
 def describe_outcome(row: Execution | MegaVerificationAttempt) -> OutcomeDisplay:
@@ -137,25 +143,26 @@ def describe_outcome(row: Execution | MegaVerificationAttempt) -> OutcomeDisplay
     reason = ""
     action = ""
     if row.status == Execution.STATUS_COMPLETED:
-        overall = _completed_outcome(row)
-        if overall == "Unconfirmed":
+        outcome = classify_completed_outcome(row)
+        overall = _OVERALL_LABELS[outcome]
+        if outcome == Execution.OUTCOME_UNCONFIRMED:
             reason, action = _UNCERTAIN
             if row.failure_code == "worker_interrupted" and row.signin_outcome in (
                 Execution.SIGNIN_NOT_ATTEMPTED,
                 Execution.SIGNIN_UNKNOWN,
             ):
                 reason, action = _FAILURE_GUIDANCE["worker_interrupted"]
-        elif overall != "Successful":
+        elif outcome != Execution.OUTCOME_SUCCESSFUL:
             stage_guidance = {
-                "Missed": _ELAPSED,
-                "Partial": _CLOSURE,
+                Execution.OUTCOME_MISSED: _ELAPSED,
+                Execution.OUTCOME_PARTIAL: _CLOSURE,
             }
             signin_guidance = {
                 Execution.SIGNIN_REJECTED: _REJECTED,
                 Execution.SIGNIN_AUTH_REQUIRED: _CHALLENGE,
             }
-            fallback = stage_guidance.get(overall, _UNCERTAIN)
-            if overall == "Failed":
+            fallback = stage_guidance.get(outcome, _UNCERTAIN)
+            if outcome == Execution.OUTCOME_FAILED:
                 fallback = signin_guidance.get(row.signin_outcome, _UNCERTAIN)
             reason, action = _FAILURE_GUIDANCE.get(row.failure_code, fallback)
     elif row.status == Execution.STATUS_CANCELLED:

@@ -14,7 +14,7 @@ from django.utils import timezone
 from nacl.public import PrivateKey
 
 from megalogin.accounts.models import Owner
-from megalogin.activity import worker_service
+from megalogin.activity import outcomes, worker_service
 from megalogin.activity.models import Execution, Notice, Schedule
 from megalogin.activity.notices import enqueue_scheduled_notice
 from megalogin.activity.services import (
@@ -159,6 +159,22 @@ def test_atomic_attention_for_scheduled_results(owner_key, scenario, kind):
     assert notice.attempt_count == 1
     assert notice.next_attempt_at is None
     assert adapter.signins == 1
+
+
+def test_notice_kind_is_independent_of_rendered_label(owner_key, monkeypatch):
+    owner, key = owner_key
+    link, _ = _scheduled_link(owner, key)
+    monkeypatch.setitem(outcomes._OVERALL_LABELS, "partial", "Incomplete")
+    process_scheduled_mega_runs(
+        private_key_b64=key,
+        adapter=_CountingAdapter(SimulatedScenario.SIGNOUT_UNCONFIRMED),
+        link_id=link.pk,
+        now_utc=DUE,
+    )
+    event = link.executions.get()
+    assert event.overall_outcome == "unconfirmed"
+    assert outcomes.describe_outcome(event).overall == "Incomplete"
+    _notice(event, "partial", DUE)
 
 
 def test_atomic_attention_for_concurrent_overdue_ticks(owner_key):

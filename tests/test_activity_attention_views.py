@@ -1,6 +1,6 @@
 import re
 from datetime import UTC, datetime, timedelta
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 from django.contrib.auth import get_user_model
@@ -70,10 +70,17 @@ def _capture(event, status):
 
 def _pages(client, link):
     dashboard = client.get("/dashboard/").content.decode()
-    cards = dashboard.split('<article class="card">')[1:]
+    cards = re.findall(r'<article class="card">(.*?)</article>', dashboard, re.S)
     assert len(cards) == 2
+    by_link = {}
+    for card in cards:
+        match = re.search(r'href="/activity/\?link=([^"]+)"', card)
+        assert match
+        by_link[UUID(match[1])] = card
+    target = by_link.pop(link.pk)
+    (clean,) = by_link.values()
     assert all(
-        s not in cards[1]
+        s not in clean
         for s in (
             "Pending capture",
             "Capture failed",
@@ -89,7 +96,74 @@ def _pages(client, link):
             in html
         )
         assert "does not confirm receipt" in html
-    return cards[0], history
+    return target, history
+
+
+def test_attention_cards_with_clean_link_first_on_timestamp_tie(account, client):
+    MegaLink.objects.exclude(pk=account.pk).update(
+        created_at=account.created_at, id=UUID(int=1)
+    )
+    assert MegaLink.objects.first().pk == UUID(int=1)
+    _capture(_event(account, NOW, overall_outcome="missed"), "pending")
+    for html in _pages(client, account):
+        assert "Pending capture" in html
+
+
+@pytest.mark.parametrize("later_test", [False, True])
+def test_pause_after_manual_evidence_expires(account, client, later_test):
+    account.automation_state = "paused"
+    account.verification_state = "verified"
+    account.verified_at = NOW.replace(year=2025, month=10)
+    account.verified_credential_version = 1
+    account.save()
+    Schedule.objects.create(link=account, preferred_day=1, time_zone="UTC")
+    Execution.objects.create(
+        link=account,
+        kind="manual_test",
+        credential_version=1,
+        status="completed",
+        finished_at=NOW.replace(year=2025, month=11),
+        signin_outcome="confirmed",
+        signout_outcome="unconfirmed",
+        overall_outcome="unconfirmed",
+        failure_code="signout_unconfirmed",
+    )
+    if later_test:
+        Execution.objects.create(
+            link=account,
+            kind="manual_test",
+            credential_version=1,
+            status="completed",
+            finished_at=NOW,
+            signin_outcome="confirmed",
+            signout_outcome="confirmed",
+            overall_outcome="successful",
+        )
+    for html in _pages(client, account):
+        assert "Paused after" not in html
+        assert "The reason for this pause is unavailable." in html
+        assert "Review active MEGA sessions directly before re-enabling." in html
+        assert "unavailable while paused" in html
+        assert ("Successful" in html) == later_test
+
+
+@pytest.mark.parametrize(
+    ("verification", "action"),
+    [
+        ("pending_verification", "Update credentials and verify the account"),
+        ("authentication_required", "Sign in directly through MEGA and reverify"),
+    ],
+)
+def test_pause_without_evidence_keeps_current_recovery_step(
+    account, client, verification, action
+):
+    account.automation_state = "paused"
+    account.verification_state = verification
+    account.save()
+    for html in _pages(client, account):
+        assert "The reason for this pause is unavailable." in html
+        assert "Paused because" not in html
+        assert action in html
 
 
 @pytest.mark.parametrize(

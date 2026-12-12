@@ -405,16 +405,17 @@ def remove_mega_link(owner: Owner, *, link_id: uuid.UUID) -> None:
 
         # Strict global lock order: MegaLink -> Schedule -> Execution -> MegaVerificationAttempt
         Schedule.objects.select_for_update().filter(link=link).first()
-        active_executions = list(
-            Execution.objects.select_for_update().filter(
-                link=link,
-                status__in=[
-                    Execution.STATUS_QUEUED,
-                    Execution.STATUS_RUNNING,
-                ],
-            )
+        # Match pruning's lock order even for completed runs. The deletion
+        # cascade otherwise locks notices before their parent executions.
+        statuses = set(
+            Execution.objects.select_for_update()
+            .filter(link=link)
+            .order_by()
+            .values_list("status", flat=True)
         )
-        had_active_execution = bool(active_executions)
+        had_active_execution = bool(
+            statuses & {Execution.STATUS_QUEUED, Execution.STATUS_RUNNING}
+        )
         cancel_queued_executions_for_locked_link(
             link, reason="link_removed", now_utc=now
         )

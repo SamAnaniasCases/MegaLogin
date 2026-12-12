@@ -589,16 +589,14 @@ def _pick_pause_causal_execution(
     latest_execution: Execution | None,
     latest_manual_test: Execution | None,
 ) -> Execution | None:
-    completed = [
+    candidates = [
         ex
         for ex in (latest_execution, latest_manual_test)
-        if ex is not None and ex.status == Execution.STATUS_COMPLETED
+        if ex is not None
+        and ex.status == Execution.STATUS_COMPLETED
+        and _is_pause_causing_execution(ex)
     ]
-    if not completed:
-        return None
-    pause_causing = [ex for ex in completed if _is_pause_causing_execution(ex)]
-    candidates = pause_causing or completed
-    return max(candidates, key=_execution_sort_key)
+    return max(candidates, key=_execution_sort_key, default=None)
 
 
 def _resolve_pause_reason(
@@ -672,24 +670,14 @@ def _resolve_pause_reason(
             )
 
     if link.verification_state == MegaLink.VERIFICATION_AUTH_REQUIRED:
-        return _PAUSE_REASONS_BY_CODE["mfa_required"]
-    if not is_currently_verified:
-        return (
-            "Paused because credentials require verification. "
-            "Update credentials and verify the account before re-enabling."
+        action = (
+            "Sign in directly through MEGA and reverify the account before re-enabling."
         )
-    if (
-        causal_execution is not None
-        and causal_execution.kind == Execution.KIND_MANUAL_TEST
-    ):
-        return (
-            "Paused after an adverse or unconfirmed manual test outcome. "
-            "Review active MEGA sessions directly before re-enabling."
-        )
-    return (
-        "Paused after an adverse or unconfirmed scheduled run outcome. "
-        "Review active MEGA sessions directly before re-enabling."
-    )
+    elif not is_currently_verified:
+        action = "Update credentials and verify the account before re-enabling."
+    else:
+        action = "Review active MEGA sessions directly before re-enabling."
+    return f"The reason for this pause is unavailable. {action}"
 
 
 def _build_verification_display(

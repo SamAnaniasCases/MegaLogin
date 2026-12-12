@@ -1,7 +1,10 @@
 import base64
 import json
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from io import StringIO
+from queue import Queue
+from time import monotonic, sleep
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
@@ -9,10 +12,12 @@ import pytest
 from django.contrib.auth import get_user_model
 from django.core.management import call_command
 from django.core.management.base import CommandError
+from django.db import connection, connections, transaction
 from nacl.public import PrivateKey
 
 from megalogin.accounts.models import Owner
 from megalogin.activity import history
+from megalogin.activity.management.commands.prune_activity_history import _prune_batch
 from megalogin.activity.models import Execution, Notice, Schedule
 from megalogin.activity.notice_delivery import CLAIM_TIMEOUT, deliver_due_notices
 from megalogin.activity.services import (
@@ -176,6 +181,49 @@ def test_history_window_and_unlink(owner, settings):
     relinked = _link(owner, "removed")
     assert relinked.pk != removed.pk and not _page(owner, relinked).entries
     assert _page(owner, other).entries[0].notice_status == "sent"
+
+
+def test_unlink_waits_for_pruning_before_deleting_notices(owner, caplog):
+    link = _link(owner, "pruning")
+    notice = _miss(link, "2027-01")
+    retained = _miss(link, "2028-02", NOW)
+    pid = Queue()
+
+    def unlink():
+        try:
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT pg_backend_pid()")
+                pid.put(cursor.fetchone()[0])
+            remove_mega_link(owner, link_id=link.pk)
+        finally:
+            connections.close_all()
+
+    caplog.set_level("INFO", logger="megalogin.mega.security")
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        with transaction.atomic(), connection.cursor() as cursor:
+            # Pause after acquiring the same execution lock as the pruning batch.
+            Execution.objects.select_for_update().get(pk=notice.execution_id)
+            removal = pool.submit(unlink)
+            unlink_pid = pid.get(timeout=10)
+            deadline = monotonic() + 10
+            while True:
+                cursor.execute(
+                    "SELECT pg_backend_pid() = ANY(pg_blocking_pids(%s))",
+                    [unlink_pid],
+                )
+                if cursor.fetchone()[0]:
+                    break
+                assert monotonic() < deadline, "Unlink never waited for pruning"
+                sleep(0.01)
+            # Unlink must not already hold the child notice lock.
+            assert _prune_batch(NOW, CUTOFF) == 1
+        removal.result(timeout=10)
+
+    assert "had_active_execution=false" in caplog.text
+    assert not MegaLink.objects.filter(pk=link.pk).exists()
+    assert not Execution.objects.filter(pk=notice.execution_id).exists()
+    assert not Notice.objects.filter(pk=notice.pk).exists()
+    assert not Notice.objects.filter(pk=retained.pk).exists()
 
 
 def test_prune_reconciles_before_expiry_and_skips_active_work(owner):

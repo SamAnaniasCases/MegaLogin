@@ -1,9 +1,9 @@
 from django.db import transaction
 
 from megalogin.activity.models import Execution, Notice
-from megalogin.activity.outcomes import describe_outcome
+from megalogin.activity.outcomes import classify_completed_outcome
 
-_EVENT_KIND_BY_LABEL = {label: kind for kind, label in Notice.EVENT_KIND_CHOICES}
+_EVENT_KINDS = frozenset(kind for kind, _ in Notice.EVENT_KIND_CHOICES)
 
 
 def enqueue_scheduled_notice(execution: Execution) -> Notice | None:
@@ -13,8 +13,8 @@ def enqueue_scheduled_notice(execution: Execution) -> Notice | None:
         or execution.status != Execution.STATUS_COMPLETED
     ):
         return None
-    event_kind = _EVENT_KIND_BY_LABEL.get(describe_outcome(execution).overall)
-    if event_kind is None:
+    event_kind = classify_completed_outcome(execution)
+    if event_kind not in _EVENT_KINDS:
         return None
     if not transaction.get_connection().in_atomic_block:
         raise RuntimeError(
