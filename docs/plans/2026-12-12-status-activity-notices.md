@@ -3,10 +3,10 @@
 > **For agentic workers** Use `superpowers:subagent-driven-development` with independent review per task. Stop before pushing or opening a PR.
 
 - **Roadmap phase** [5. Personal app with simulated MEGA](../ROADMAP.md#phase-timeline) · final milestone
-- **Status** In progress
+- **Status** Done
 - **Created** 2026-12-12
 - **Last updated** 2026-12-12
-- **Completed** _Local checks passed on 12 December 2026. Hosted checks and merge pending._
+- **Completed** 2026-12-12
 
 **Goal** Let the owner see what happened on each linked account, when sign-in and a full scheduled cycle were last confirmed, and which problems still need attention.
 
@@ -29,7 +29,7 @@
 
 ### Approved decisions
 
-On 12 December 2026 the owner approved all five recommendations, including the local feature branch and subagent-driven implementation. Hosted CI and merge remain outside this session.
+On 12 December 2026 the owner approved all five recommendations, including the local feature branch and subagent-driven implementation. Hosted verification and merge followed the local session, as recorded in Task 6 and the progress log.
 
 | Decision | Approved for Phase 5 | Other option and consequence |
 | --- | --- | --- |
@@ -192,7 +192,7 @@ Before Task 1, capture baseline node IDs and run `uv run --locked pytest -q` on 
 - [x] Run `uv run --locked pytest -q tests/browser/test_activity_history_journey.py` against the candidate. Verify the new checks fail if the activity route or the overall Partial badge is missing. Require a pass, `blocked_requests == []` and web without a private key throughout. Keep database helper connections isolated from the browser event loop.
 - [x] Document the local capture commands, retry schedule, pruning, status glossary, no real delivery, direct reminder and release limits. Set simulated modes explicitly in CI. Extend Alpine smoke checks for empty delivery and pruning, negative notice mode and existing worker commands. Keep LF line endings.
 - [x] Run every local verification group on the candidate and after any fixes. Record actual results, scoped exceptions or blockers. Commit as `Verify simulated activity and notice recovery end to end`. Review the full branch, including migration and secret boundaries. Recheck final committed range for leaks.
-- [ ] After separate authorization, verify the hosted checks and record merge evidence.
+- [x] After separate authorization, verify the hosted checks and record merge evidence.
 
 | Group | Command or check and pass condition |
 | --- | --- |
@@ -230,7 +230,7 @@ Before Task 1, capture baseline node IDs and run `uv run --locked pytest -q` on 
 | [x] Unauthenticated visitors see no history. Non-owners, removed links and malformed input expose nothing. History and deletion respect the retention policy. | Tasks 4–6, web matrix, CSRF, expiry, unlink and late-worker tests |
 | [x] Both pages and payloads use safe copy. No credential reads on status paths, secret leaks, delivery claims or policy guarantees. | Tasks 3–6, query budgets, canaries, simulated gates and browser checks |
 | [x] All local regressions, migrations and checks pass. Evidence excludes real-world notice receipt and live operation. | Task 6, local verification table and dated roadmap entry |
-| [ ] Hosted checks pass and the PR merges. | Record final hosted baseline and merge commit before marking Phase 5 Done. |
+| [x] Hosted checks pass and the PR merges. | [Run 48962621167](https://github.com/SamAnaniasCases/MegaLogin/actions/runs/48962621167) on `6639bbc` and [PR #9](https://github.com/SamAnaniasCases/MegaLogin/pull/9) merged at `c45c9be`. |
 
 ## Progress log
 
@@ -245,3 +245,4 @@ Before Task 1, capture baseline node IDs and run `uv run --locked pytest -q` on 
 | 2026-12-12 | Task 5 | Reviewed dashboard and history with shared status, owner-only filters, current attention and exact UTC dates. | Verify the simulated journey and run all local checks. |
 | 2026-12-12 | Task 6 | Browser journey and CI changes reviewed at `c964d72`. All 630 tests passed before whole-branch review. | Resolve four review findings and recheck the final candidate. |
 | 2026-12-12 | Final local review | `1cb5694` addressed all four review findings. All 637 tests and all local verification groups passed. No live services or external notices were used. | Stop locally. Hosted CI, PR and merge remain pending. |
+| 2026-12-12 | Hosted verification and merge | GitHub's run, job and commit check records show Scaffold QA, Dependency audit, Secret scan, Image migration and scan and PR baseline all succeeded on `6639bbc`. Only this plan and the roadmap changed since reviewed `1cb5694`. [Merge c45c9be](https://github.com/SamAnaniasCases/MegaLogin/commit/c45c9bead0e7720af1ece1dd8be5f0e4ebb39949) has parents `f8b82d3` and `6639bbc`. Its tree and the head tree both equal `1d99e8b1b67bf0fd2535d61f45330034b309028d`. Local and remote main matched. | F-07 and simulated Phase 5 Done. V-01, V-02 and external receipt remain open. |

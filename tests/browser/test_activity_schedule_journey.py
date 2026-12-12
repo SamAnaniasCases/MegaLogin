@@ -20,7 +20,7 @@ from playwright.sync_api import Locator, Page, expect, sync_playwright
 
 from megalogin.accounts.models import Owner
 from megalogin.accounts.views import format_schedule_instant
-from megalogin.activity.calendar import calculate_next_scheduled_run
+from megalogin.activity.calendar import next_shared_slot
 from megalogin.activity.models import Schedule
 from megalogin.mega.models import MegaCredential, MegaLink
 
@@ -118,15 +118,13 @@ def _assert_preview_section(
     preferred_day: int,
     time_zone: str,
 ) -> tuple[str, str]:
-    slot = calculate_next_scheduled_run(
-        preferred_day=preferred_day,
-        time_zone=time_zone,
+    slot = next_shared_slot(
         now_utc=datetime.now(dt_timezone.utc),
     )
     local_text, utc_text = format_schedule_instant(slot.utc_datetime, slot.time_zone)
     expect(preview_section).to_be_visible()
     expect(preview_section).to_contain_text(slot.local_date.isoformat())
-    expect(preview_section).to_contain_text("09:00")
+    expect(preview_section).to_contain_text("01:00")
     expect(preview_section).to_contain_text(time_zone)
     expect(preview_section).to_contain_text(local_text)
     expect(preview_section).to_contain_text(utc_text)
@@ -226,7 +224,7 @@ def test_owner_monthly_schedule_journey_in_chromium(live_server, settings):
         )
         _assert_no_secrets_in_browser(page, browser_secrets)
 
-        # 4. Configure Link A schedule (day 31, America/New_York): preview -> confirm & enable.
+        # 4. Preview and enable shared participation for Link A.
         alpha_card.get_by_role("link", name="Configure schedule").click()
         page.wait_for_url(
             re.compile(rf"^{re.escape(origin)}/mega/links/[0-9a-f-]+/schedule/$")
@@ -234,15 +232,15 @@ def test_owner_monthly_schedule_journey_in_chromium(live_server, settings):
         expect(page.get_by_text("MEGA_MODE=simulated", exact=False)).to_be_visible()
         expect(page.get_by_text("V-03", exact=False)).to_be_visible()
 
-        page.get_by_label("Preferred day of month (1-31)").fill("31")
-        page.get_by_label("Time zone (IANA)").select_option("America/New_York")
+        expect(page.get_by_label("Preferred day of month (1-31)")).to_have_count(0)
+        expect(page.get_by_label("Time zone (IANA)")).to_have_count(0)
         page.get_by_role("button", name="Preview schedule").click()
 
         preview_section = page.locator("#schedule-preview")
         ny_local_text, ny_utc_text = _assert_preview_section(
             preview_section,
             preferred_day=31,
-            time_zone="America/New_York",
+            time_zone="Asia/Manila",
         )
         page.get_by_label("Enable simulated monthly schedule now").check()
         page.get_by_role("button", name="Confirm and save schedule").click()
@@ -255,8 +253,8 @@ def test_owner_monthly_schedule_journey_in_chromium(live_server, settings):
         expect(_dd_for(alpha_card, "Automation")).to_contain_text("V-03")
         alpha_sched_dd = _dd_for(alpha_card, "Monthly schedule")
         expect(alpha_sched_dd).to_contain_text("Scheduled (simulated)")
-        expect(alpha_sched_dd).to_contain_text("Preferred day 31")
-        expect(alpha_sched_dd).to_contain_text("America/New_York")
+        expect(alpha_sched_dd).to_contain_text("Shared day 23")
+        expect(alpha_sched_dd).to_contain_text("Asia/Manila")
         expect(alpha_sched_dd).to_contain_text(ny_local_text)
         expect(alpha_sched_dd).to_contain_text(ny_utc_text)
         expect(_dd_for(alpha_card, "Last successful scheduled run")).to_contain_text(
@@ -268,7 +266,7 @@ def test_owner_monthly_schedule_journey_in_chromium(live_server, settings):
         expect(_dd_for(beta_card, "Automation")).to_contain_text("Disabled")
         _assert_no_secrets_in_browser(page, browser_secrets)
 
-        # 5. Edit Link A schedule -> day 15, Asia/Tokyo: preview updated date & zone -> confirm.
+        # 5. Review the same shared date and confirm participation.
         alpha_card.get_by_role("link", name="Edit schedule").click()
         page.wait_for_url(
             re.compile(rf"^{re.escape(origin)}/mega/links/[0-9a-f-]+/schedule/$")
@@ -276,23 +274,23 @@ def test_owner_monthly_schedule_journey_in_chromium(live_server, settings):
         expect(
             page.get_by_label("Enable simulated monthly schedule now")
         ).to_be_checked()
-        page.get_by_label("Preferred day of month (1-31)").fill("15")
-        page.get_by_label("Time zone (IANA)").select_option("Asia/Tokyo")
+        expect(page.get_by_label("Preferred day of month (1-31)")).to_have_count(0)
+        expect(page.get_by_label("Time zone (IANA)")).to_have_count(0)
         page.get_by_role("button", name="Preview schedule").click()
 
         preview_section = page.locator("#schedule-preview")
         tokyo_local_text, tokyo_utc_text = _assert_preview_section(
             preview_section,
             preferred_day=15,
-            time_zone="Asia/Tokyo",
+            time_zone="Asia/Manila",
         )
         page.get_by_role("button", name="Confirm and save schedule").click()
         page.wait_for_url(f"{origin}/dashboard/?mega=schedule_enabled")
 
         alpha_card = page.locator("article.card", has_text=ALPHA_MEGA_EMAIL)
         alpha_sched_dd = _dd_for(alpha_card, "Monthly schedule")
-        expect(alpha_sched_dd).to_contain_text("Preferred day 15")
-        expect(alpha_sched_dd).to_contain_text("Asia/Tokyo")
+        expect(alpha_sched_dd).to_contain_text("Shared day 23")
+        expect(alpha_sched_dd).to_contain_text("Asia/Manila")
         expect(alpha_sched_dd).to_contain_text(tokyo_local_text)
         expect(alpha_sched_dd).to_contain_text(tokyo_utc_text)
         _assert_no_secrets_in_browser(page, browser_secrets)
@@ -305,8 +303,8 @@ def test_owner_monthly_schedule_journey_in_chromium(live_server, settings):
         expect(_dd_for(alpha_card, "Automation")).to_contain_text("Disabled")
         alpha_sched_dd = _dd_for(alpha_card, "Monthly schedule")
         expect(alpha_sched_dd).to_contain_text("Paused — next run unavailable")
-        expect(alpha_sched_dd).to_contain_text("Preferred day 15")
-        expect(alpha_sched_dd).to_contain_text("Asia/Tokyo")
+        expect(alpha_sched_dd).to_contain_text("Shared day 23")
+        expect(alpha_sched_dd).to_contain_text("Asia/Manila")
         expect(alpha_sched_dd).to_contain_text("unavailable while paused")
         _assert_no_secrets_in_browser(page, browser_secrets)
 
@@ -319,7 +317,7 @@ def test_owner_monthly_schedule_journey_in_chromium(live_server, settings):
         tokyo_local_text, tokyo_utc_text = _assert_preview_section(
             enable_preview,
             preferred_day=15,
-            time_zone="Asia/Tokyo",
+            time_zone="Asia/Manila",
         )
         page.get_by_role("button", name="Confirm and enable schedule").click()
         page.wait_for_url(f"{origin}/dashboard/?mega=schedule_enabled")
@@ -349,8 +347,8 @@ def test_owner_monthly_schedule_journey_in_chromium(live_server, settings):
         expect(_dd_for(alpha_card, "Automation")).to_contain_text("Disabled")
         alpha_sched_dd = _dd_for(alpha_card, "Monthly schedule")
         expect(alpha_sched_dd).to_contain_text("Paused — next run unavailable")
-        expect(alpha_sched_dd).to_contain_text("Preferred day 15")
-        expect(alpha_sched_dd).to_contain_text("Asia/Tokyo")
+        expect(alpha_sched_dd).to_contain_text("Shared day 23")
+        expect(alpha_sched_dd).to_contain_text("Asia/Manila")
         expect(alpha_sched_dd).to_contain_text("unavailable while paused")
         expect(_dd_for(beta_card, "Verification")).to_contain_text(
             "Pending verification"

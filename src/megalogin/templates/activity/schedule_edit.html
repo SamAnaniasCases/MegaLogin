@@ -11,7 +11,7 @@
   <main class="container py-5" style="max-width: 38rem;">
     <h1 class="mb-3">Monthly schedule</h1>
     <p class="text-body-secondary">
-      Configure the monthly preferred day and IANA time zone for <strong>{{ link.display_identifier }}</strong>.
+      Review monthly participation for <strong>{{ link.display_identifier }}</strong>.
     </p>
     <div class="alert alert-info" role="status">
       Phase 5 monthly scheduling runs in simulated mode (<code>MEGA_MODE=simulated</code>) with zero live MEGA calls.
@@ -27,7 +27,7 @@
           <dl class="row mb-0 small">
             <dt class="col-sm-5">Status</dt>
             <dd class="col-sm-7">{{ current_schedule.status_label }}</dd>
-            <dt class="col-sm-5">Preferred day</dt>
+            <dt class="col-sm-5">Shared day</dt>
             <dd class="col-sm-7">{{ current_schedule.preferred_day }}</dd>
             <dt class="col-sm-5">IANA time zone</dt>
             <dd class="col-sm-7">{{ current_schedule.time_zone }}</dd>
@@ -56,20 +56,7 @@
     <form method="post" action="{% url 'mega_link_schedule' link.pk %}" novalidate>
       {% csrf_token %}
       {{ form.expected_revision }}
-      <div class="mb-3">
-        <label class="form-label" for="{{ form.preferred_day.id_for_label }}">{{ form.preferred_day.label }}</label>
-        {{ form.preferred_day }}
-        <div class="form-text">
-          Day 1–31 in your selected time zone. Months with fewer days clamp to the last day of that month and later months return to your preferred day.
-        </div>
-      </div>
-      <div class="mb-3">
-        <label class="form-label" for="{{ form.time_zone.id_for_label }}">{{ form.time_zone.label }}</label>
-        {{ form.time_zone }}
-        <div class="form-text">
-          Exact IANA time zone used to resolve 09:00 local time, independent of device or server time zones.
-        </div>
-      </div>
+      <p>All participating accounts share the 23rd at 01:00 Asia/Manila. Accounts run one at a time, so yours may start later.</p>
       <div class="form-check mb-4">
         {{ form.enable_now }}
         <label class="form-check-label" for="{{ form.enable_now.id_for_label }}">{{ form.enable_now.label }}</label>
@@ -88,7 +75,7 @@
           <div class="card-body">
             <h2 id="schedule-preview-heading" class="h5 card-title">Schedule preview</h2>
             <dl class="row mb-3">
-              <dt class="col-sm-5">Preferred day</dt>
+              <dt class="col-sm-5">Shared day</dt>
               <dd class="col-sm-7">{{ preview.preferred_day }}</dd>
               <dt class="col-sm-5">IANA time zone</dt>
               <dd class="col-sm-7">{{ preview.time_zone }}</dd>
@@ -113,17 +100,17 @@
             {% if not preview.can_enable %}
               {% if preview.enable_now_requested %}
                 <div class="alert alert-warning" role="alert">
-                  {{ preview.enable_blocked_reason }} Leave enabling unchecked to save your preferred day and time zone paused.
+                  {{ preview.enable_blocked_reason }} Leave enabling unchecked to save your participation settings paused.
                 </div>
               {% else %}
                 <div class="alert alert-secondary" role="status">
-                  {{ preview.enable_blocked_reason }} You can save your preferred day and time zone now while keeping the schedule paused.
+                  {{ preview.enable_blocked_reason }} You can save your participation settings now while keeping the schedule paused.
                 </div>
               {% endif %}
             {% endif %}
             {% if schedule and schedule.is_enabled and not preview.enable_now_requested %}
               <div class="alert alert-warning" role="status">
-                Enabling is unchecked. Confirming with enabling unchecked will save your preferred day and time zone and pause this schedule (clearing the next planned run).
+                Enabling is unchecked. Confirming with enabling unchecked will save your participation settings and pause this schedule (clearing the next planned run).
               </div>
             {% endif %}
             <div class="d-flex flex-wrap align-items-center gap-3">

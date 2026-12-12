@@ -2,41 +2,22 @@ from __future__ import annotations
 
 from django import forms
 
-from megalogin.activity.calendar import (
-    InvalidScheduleInputError,
-    list_selectable_timezones,
-    validate_iana_timezone,
-    validate_preferred_day,
-)
-
-
-def _timezone_choices() -> list[tuple[str, str]]:
-    return [(tz, tz) for tz in list_selectable_timezones()]
+from megalogin.activity.calendar import SHARED_DAY, SHARED_ZONE
 
 
 class ScheduleEditForm(forms.Form):
-    preferred_day = forms.IntegerField(
-        label="Preferred day of month (1-31)",
-        min_value=1,
-        max_value=31,
-        widget=forms.NumberInput(
-            attrs={
-                "class": "form-control",
-                "min": "1",
-                "max": "31",
-            }
-        ),
-    )
-    time_zone = forms.ChoiceField(
-        label="Time zone (IANA)",
-        choices=_timezone_choices(),
-        error_messages={"invalid_choice": "Select a valid IANA time zone."},
-        widget=forms.Select(
-            attrs={
-                "class": "form-select",
-            }
-        ),
-    )
+    def clean(self):
+        data = super().clean() or {}
+        if (
+            self.data.get("preferred_day", str(SHARED_DAY)) != str(SHARED_DAY)
+            or self.data.get("time_zone", SHARED_ZONE) != SHARED_ZONE
+        ):
+            raise forms.ValidationError(
+                "The shared monthly date and time zone cannot be overridden."
+            )
+        data.update(preferred_day=SHARED_DAY, time_zone=SHARED_ZONE)
+        return data
+
     enable_now = forms.BooleanField(
         label="Enable simulated monthly schedule now",
         required=False,
@@ -50,20 +31,6 @@ class ScheduleEditForm(forms.Form):
         required=False,
         widget=forms.HiddenInput(),
     )
-
-    def clean_preferred_day(self) -> int:
-        day = self.cleaned_data["preferred_day"]
-        try:
-            return validate_preferred_day(day)
-        except InvalidScheduleInputError as exc:
-            raise forms.ValidationError(str(exc)) from exc
-
-    def clean_time_zone(self) -> str:
-        tz_name = str(self.cleaned_data["time_zone"])
-        try:
-            return validate_iana_timezone(tz_name)
-        except InvalidScheduleInputError as exc:
-            raise forms.ValidationError(str(exc)) from exc
 
 
 class ScheduleEnableConfirmForm(forms.Form):

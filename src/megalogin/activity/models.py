@@ -10,6 +10,14 @@ from megalogin.mega.models import MegaLink
 MAX_NOTICE_ATTEMPTS = 3
 
 
+class SharedCalendar(models.Model):
+    owner = models.OneToOneField(
+        "accounts.Owner", primary_key=True, on_delete=models.CASCADE
+    )
+    activated_at = models.DateTimeField()
+    first_period = models.CharField(max_length=7)
+
+
 class Schedule(models.Model):
     """Monthly simulated run schedule for a single linked MEGA account."""
 
@@ -21,6 +29,9 @@ class Schedule(models.Model):
     )
     if TYPE_CHECKING:
         link_id: uuid.UUID
+        calendar_id: int | None
+    # Null marks a pre-cutover row. Only an owner confirmation may adopt it.
+    calendar = models.ForeignKey(SharedCalendar, null=True, on_delete=models.PROTECT)
     preferred_day = models.PositiveSmallIntegerField()
     time_zone = models.CharField(max_length=64)
     is_enabled = models.BooleanField(default=False)
@@ -38,6 +49,11 @@ class Schedule(models.Model):
             models.CheckConstraint(
                 condition=models.Q(preferred_day__gte=1, preferred_day__lte=31),
                 name="activity_schedule_preferred_day_range",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(calendar__isnull=True)
+                | models.Q(preferred_day=23, time_zone="Asia/Manila"),
+                name="activity_shared_calendar_fixed",
             ),
             models.CheckConstraint(
                 condition=models.Q(schedule_revision__gte=1),
@@ -427,4 +443,80 @@ class Notice(models.Model):
                 name="activity_notice_claim_idx",
             ),
             models.Index(fields=["created_at"], name="activity_notice_created_idx"),
+        ]
+
+
+class MonthlyBatch(models.Model):
+    if TYPE_CHECKING:
+        calendar_id: int
+        items: models.Manager["BatchItem"]
+    calendar = models.ForeignKey(SharedCalendar, on_delete=models.CASCADE)
+    period = models.CharField(max_length=7)
+    started_at = models.DateTimeField()
+    roster_complete = models.BooleanField(default=False)
+    completed_at = models.DateTimeField(null=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["calendar", "period"], name="activity_one_monthly_batch"
+            )
+        ]
+
+
+class BatchItem(models.Model):
+    batch = models.ForeignKey(
+        MonthlyBatch, on_delete=models.CASCADE, related_name="items"
+    )
+    link = models.ForeignKey(MegaLink, null=True, on_delete=models.SET_NULL)
+    disposition = models.CharField(max_length=32, blank=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["batch", "link"], name="activity_one_batch_member"
+            )
+        ]
+
+
+class BackupRequest(models.Model):
+    CATEGORIES = ("automatic", "manual", "monthly")
+    category = models.CharField(max_length=12)
+    source = models.CharField(max_length=64)
+    requested_at = models.DateTimeField()
+    status = models.CharField(max_length=16, default="pending")
+    attempts = models.PositiveSmallIntegerField(default=0)
+    next_attempt_at = models.DateTimeField(null=True, db_index=True)
+    claim = models.UUIDField(null=True)
+    verified_at = models.DateTimeField(null=True)
+    object_name = models.UUIDField(default=uuid.uuid4, unique=True)
+    digest = models.CharField(max_length=64, blank=True)
+    payload = models.BinaryField(null=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["category", "source"], name="activity_backup_source"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(
+                    category__in=["automatic", "manual", "monthly"],
+                    attempts__lte=3,
+                    status__in=[
+                        "pending",
+                        "running",
+                        "retry",
+                        "failed",
+                        "verified",
+                        "expired",
+                        "deleting",
+                    ],
+                ),
+                name="activity_backup_valid_state",
+            ),
+            models.CheckConstraint(
+                condition=~models.Q(status="verified")
+                | models.Q(verified_at__isnull=False, payload__isnull=True),
+                name="activity_backup_verified",
+            ),
         ]

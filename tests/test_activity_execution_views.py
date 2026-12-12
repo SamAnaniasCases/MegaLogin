@@ -277,7 +277,7 @@ def test_dashboard_renders_scheduled_successful_in_progress_missed_and_queued(
         private_key_b64=private_b64,
         adapter=SimulatedMegaAdapter(default_scenario=SimulatedScenario.CONFIRMED),
         link_id=link_missed.pk,
-        now_utc=datetime(2026, 4, 10, 15, 0, tzinfo=dt_timezone.utc),
+        now_utc=datetime(2026, 4, 23, 16, 0, tzinfo=dt_timezone.utc),
     )
 
     assert sched_prog.next_due_at is not None
@@ -324,14 +324,14 @@ def test_dashboard_renders_scheduled_successful_in_progress_missed_and_queued(
     )
     ok_sched = _dd_text(ok_card, "Monthly schedule")
     assert "Scheduled (simulated)" in ok_sched
-    assert "2026-05-15 09:00 (UTC-04:00) · 2026-05-15 13:00 UTC" in ok_sched
+    assert "2026-05-23 01:00 (UTC+08:00) · 2026-05-22 17:00 UTC" in ok_sched
     assert "Period 2026-05" in ok_sched
     ok_last = _dd_text(ok_card, "Last successful scheduled run")
-    assert "2026-04-15 09:00 (UTC-04:00) · 2026-04-15 13:00 UTC" in ok_last
+    assert "2026-04-23 01:00 (UTC+08:00) · 2026-04-22 17:00 UTC" in ok_last
     ok_exec = _dd_text(ok_card, "Latest scheduled run")
     assert "Scheduled run successful" in ok_exec
     assert "Successful" in ok_exec
-    assert "2026-04-15 09:00 (UTC-04:00) · 2026-04-15 13:00 UTC" in ok_exec
+    assert "2026-04-23 01:00 (UTC+08:00) · 2026-04-22 17:00 UTC" in ok_exec
     assert "Period 2026-04" in ok_exec
     assert "MEGA_MODE=simulated" in ok_exec
     assert "Sign-in: Confirmed" in ok_exec
@@ -345,7 +345,7 @@ def test_dashboard_renders_scheduled_successful_in_progress_missed_and_queued(
     missed_card = _card_for(html, "exec-missed@example.test")
     assert "Scheduled" in _dd_text(missed_card, "Automation")
     missed_sched = _dd_text(missed_card, "Monthly schedule")
-    assert "2026-05-10 09:00 (UTC+09:00) · 2026-05-10 00:00 UTC" in missed_sched
+    assert "2026-05-23 01:00 (UTC+08:00) · 2026-05-22 17:00 UTC" in missed_sched
     assert "None yet" in _dd_text(missed_card, "Last successful scheduled run")
     missed_exec = _dd_text(missed_card, "Latest scheduled run")
     assert "Missed" in missed_exec
@@ -1054,7 +1054,7 @@ def test_dashboard_multi_link_card_isolation_and_strict_unverified_counts(
         private_key_b64=private_b64,
         adapter=SimulatedMegaAdapter(default_scenario=SimulatedScenario.CONFIRMED),
         link_id=link_3.pk,
-        now_utc=datetime(2026, 4, 11, 0, 0, tzinfo=dt_timezone.utc),
+        now_utc=datetime(2026, 4, 24, 0, 0, tzinfo=dt_timezone.utc),
     )
 
     with connection.execute_wrapper(_assert_no_ciphertext_query):
@@ -1158,7 +1158,7 @@ def test_secret_canary_never_leaks_across_scheduled_runs_and_dashboard(
             private_key_b64=private_b64,
             adapter=SimulatedMegaAdapter(default_scenario=SimulatedScenario.CONFIRMED),
             link_id=link_missed.pk,
-            now_utc=datetime(2026, 4, 6, 0, 0, tzinfo=dt_timezone.utc),
+            now_utc=datetime(2026, 4, 24, 0, 0, tzinfo=dt_timezone.utc),
         )
         responses.append(client.get("/dashboard/"))
 

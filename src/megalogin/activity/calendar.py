@@ -7,13 +7,17 @@ from datetime import MAXYEAR, MINYEAR, date, datetime, time, timedelta, timezone
 from typing import Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError, available_timezones
 
-DEFAULT_SCHEDULE_LOCAL_TIME: time = time(9, 0)
+SHARED_DAY = 23
+SHARED_ZONE = "Asia/Manila"
+DEFAULT_SCHEDULE_LOCAL_TIME = time(1)
+LEGACY_LOCAL_TIME = time(9)
 
 _EPOCH_UTC = datetime(1970, 1, 1, tzinfo=timezone.utc)
 _LOCAL_PERIOD_RE = re.compile(r"^[0-9]{4}-[0-9]{2}$")
 
 DstAdjustment = Literal["none", "skipped_next_valid", "repeated_first_occurrence"]
 ScheduleReason = Literal[
+    "shared_start_passed",
     "scheduled_preferred_day",
     "proposed_date_passed_next_available_day",
     "no_remaining_day_this_month_next_month",
@@ -197,7 +201,7 @@ def resolve_local_slot(
     month: int,
     preferred_day: int,
     time_zone: str,
-    local_time: time = DEFAULT_SCHEDULE_LOCAL_TIME,
+    local_time: time = LEGACY_LOCAL_TIME,
 ) -> ScheduledSlot:
     """Resolve the monthly preferred day for a given year/month and IANA time zone."""
     validated_year, validated_month = _validate_year_month(year, month)
@@ -228,7 +232,7 @@ def calculate_following_month_run(
     preferred_day: int,
     time_zone: str,
     after_local_period: str,
-    local_time: time = DEFAULT_SCHEDULE_LOCAL_TIME,
+    local_time: time = LEGACY_LOCAL_TIME,
 ) -> ScheduledSlot:
     """Resolve the preferred slot in the calendar month immediately after after_local_period."""
     year, month = _parse_local_period(after_local_period)
@@ -247,7 +251,7 @@ def calculate_next_scheduled_run(
     preferred_day: int,
     time_zone: str,
     now_utc: datetime,
-    local_time: time = DEFAULT_SCHEDULE_LOCAL_TIME,
+    local_time: time = LEGACY_LOCAL_TIME,
     attempted_local_periods: Collection[str] = (),
     current_month_in_progress: bool = False,
 ) -> ScheduledSlot:
@@ -354,3 +358,33 @@ def is_due_within_planned_local_day(
         now_utc=now_utc,
     )
     return now_utc_norm >= due_utc_norm and now_local.date() == due_local.date()
+
+
+def shared_slot(year: int, month: int) -> ScheduledSlot:
+    return resolve_local_slot(
+        year=year,
+        month=month,
+        preferred_day=SHARED_DAY,
+        time_zone=SHARED_ZONE,
+        local_time=DEFAULT_SCHEDULE_LOCAL_TIME,
+    )
+
+
+def next_shared_slot(
+    *, now_utc: datetime, excluded_periods: Collection[str] = ()
+) -> ScheduledSlot:
+    now = _validate_now_utc(now_utc).astimezone(ZoneInfo(SHARED_ZONE))
+    slot = shared_slot(now.year, now.month)
+    reason: ScheduleReason = "scheduled_preferred_day"
+    if slot.effective_local_period in excluded_periods:
+        reason = "current_month_already_attempted"
+    elif now >= slot.local_datetime:
+        reason = "shared_start_passed"
+    if reason != "scheduled_preferred_day":
+        slot = shared_slot(*_next_year_month(now.year, now.month))
+        while slot.effective_local_period in excluded_periods:
+            slot = shared_slot(
+                *_next_year_month(slot.local_date.year, slot.local_date.month)
+            )
+        return replace(slot, reason=reason)
+    return slot

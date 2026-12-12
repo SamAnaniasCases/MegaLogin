@@ -1,0 +1,30 @@
+# Phase 4 rehearsal and decision record
+
+Use disposable synthetic data only. This is a local rehearsal. Do not provision a service or install a schedule. [V-01 and V-02](../../docs/VALIDATION.md) remain open. The 7 December 2026 personal V-03 waiver leaves MEGA permission, inactivity credit and file retention unverified.
+
+## Local evidence
+
+From the checkout with Docker available, build and exercise the Linux runtime.
+
+```sh
+docker build -t megalogin:rehearsal .
+uv run --locked python infra/validation/local_smoke.py megalogin:rehearsal
+```
+
+The script creates an isolated PG17 container, no published ports and disposable role passwords. It creates a one-day local certificate, enforces verify-full, migrates the schema and applies [restricted grants](grants.sql). It probes web login, local static assets, invalid hosts, credential replacement, independent commands, stored ciphertext and invalid certificate handling. Only loopback inside that namespace accepts HTTP. Forwarded HTTPS is trusted only there. Each app container has 1 vCPU and 500 MiB. The web role uses `python -m megalogin.config.start_web` with an explicit unprivileged PORT. Each role exits after the probe. No durable object store is involved. Test real retention on the shared local directory described in the [README](../../README.md), using synthetic records only.
+
+Run `uv run --locked pytest -q tests/test_validation_scenarios.py tests/test_activity_batch.py` in the isolated development environment. In a fresh shell with simulated flags and the worker settings, run the scheduled command without a browser. For a December fixture enabled before the start, the first due time is 22 December 2026 at 17:00 UTC. Duplicate commands must never repeat an attempt. Check the committed batch and then the separate export. With a lost wake the read-only observer expects a batch by 01:15 and a verified monthly copy by 02:00 Manila. Other requests have a one-hour observation threshold. These are synthetic checkpoints. A failed observation is a separate signal. No real alert is sent.
+
+## Separate owner decisions before a hosted experiment
+
+Refer to the [Railway Free review](../../docs/hosting-sandbox-research.md) for sources. Confirm the continuing Free plan, no payment method, no trial-only allowance, no paid upgrade, zero charge exposure and hard stops before any proposed experiment. If a condition fails, stop. GitHub Actions remains CI only.
+
+| Question | Evidence to collect after approval | Decision owner |
+| --- | --- | --- |
+| Three service slots | Dashboard, restricted dispatcher and private worker consume all three. Identify how to isolate export permissions. Alternatively a narrow wake route on the web service frees one slot for export but wakes the dashboard. Test the changed idle assumption. Never expose an account worker. | Owner approves topology |
+| Scheduler and database | Neon Free PG17, Singapore and Scheduled Functions remain proposals. Confirm region assignment, outbound restrictions, trusted TLS and a direct session for locks. Record the actual network path and latency. Confirm wake from sleep with zero website traffic and with no permanently open connections. | Owner selects providers |
+| Late or lost signals | Simulate a cold 502 and lost acknowledgement. Retry only a bounded due check. Reconcile durable claims and the batch before deciding what remains. After midnight mark elapsed opportunities Missed. Test independent observation of no start, outage and last-account failure. | Owner approves independent monitoring and any email separately |
+| Backups | Check storage isolation, encryption, delayed deletion, retries and idle cleanup. Railway bucket access can be suspended with exhausted credits. No availability or recovery promise follows from retention. | Owner decides storage, recovery and key custody |
+| Cost and rollback | Measure web, worker, dispatcher/export, builds, network egress, storage and database use across a complete credit cycle. Reconcile shared monthly credits against actual usage and suspension. Record regions, time, units and remaining margin. Stop triggers first, drain or reconcile claims, disable work, preserve evidence, revoke test access, remove temporary services and verify no ongoing usage. | Owner accepts measured V-01/V-02 evidence |
+
+**Open recovery questions** include independent storage, offline encrypted downloads, access during suspension or outage, custody of keys, acceptable recovery time and data loss, final restore and disaster recovery procedures. No restoration is authorized by this checklist. Hosted testing, external delivery and Phase 6 each require a separate decision.

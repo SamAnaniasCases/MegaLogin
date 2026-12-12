@@ -6,6 +6,7 @@ from django.core.management.base import BaseCommand, CommandError, CommandParser
 from django.db import transaction
 from django.utils import timezone
 
+from megalogin.activity.backup_requests import changed
 from megalogin.activity.history import (
     TERMINAL,
     history_cutoff,
@@ -64,6 +65,8 @@ def _prune_batch(now: datetime, cutoff: datetime) -> int:
     removable = set(executions) - claimed
     Execution.objects.filter(pk__in=removable).only("id").delete()
     MegaVerificationAttempt.objects.filter(pk__in=attempts).delete()
+    if removable or attempts:
+        changed()
     return len(removable) + len(attempts)
 
 

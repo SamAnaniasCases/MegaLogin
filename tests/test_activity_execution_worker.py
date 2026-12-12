@@ -26,6 +26,7 @@ from megalogin.activity.calendar import InvalidScheduleInputError
 from megalogin.activity.models import Execution, Schedule
 from megalogin.activity.services import (
     disable_mega_link_schedule,
+    enable_mega_link_schedule,
     save_mega_link_schedule,
 )
 from megalogin.activity.worker_service import (
@@ -122,8 +123,8 @@ def _setup_scheduled_link(
     *,
     email: str,
     password: str = "SyntheticMegaPass!2026",
-    preferred_day: int = 15,
-    time_zone: str = "UTC",
+    preferred_day: int = 23,
+    time_zone: str = "Asia/Manila",
     save_now_utc: datetime = datetime(2026, 4, 1, 8, 0, tzinfo=dt_timezone.utc),
 ) -> tuple[MegaLink, Schedule]:
     link = _create_link(owner, public_b64, email=email, password=password)
@@ -225,7 +226,7 @@ def test_scheduled_worker_startup_fail_closed_checks_make_zero_changes():
         process_scheduled_mega_runs(
             private_key_b64=private_b64,
             adapter=_ForbidAdapter(),
-            now_utc=datetime(2026, 4, 15, 9, 0),
+            now_utc=datetime(2026, 4, 22, 17, 0),
         )
 
     link.refresh_from_db()
@@ -241,21 +242,21 @@ def test_due_same_day_run_including_utc_next_day_and_feb_to_mar_clamping(caplog)
     public_b64, private_b64 = _generate_keypair_b64()
     owner = _create_owner()
 
-    # 1. 2026-04-15 09:00 America/New_York (= 13:00 UTC), evaluated at 23:30 EDT
-    # which is already 2026-04-16 03:30 UTC (next UTC day, same local day!)
+    # 1. At 23:30 Manila the shared start is past but the local day is still open.
+    # The start was 17:00 UTC on the previous date.
     link_ny, sched_ny = _setup_scheduled_link(
         owner,
         public_b64,
         private_b64,
         email="same-day-ny@example.test",
         preferred_day=15,
-        time_zone="America/New_York",
+        time_zone="Asia/Manila",
         save_now_utc=datetime(2026, 4, 1, 12, 0, tzinfo=dt_timezone.utc),
     )
     ny_late_same_day = datetime(
-        2026, 4, 15, 23, 30, tzinfo=ZoneInfo("America/New_York")
+        2026, 4, 23, 23, 30, tzinfo=ZoneInfo("Asia/Manila")
     ).astimezone(dt_timezone.utc)
-    assert ny_late_same_day.date().isoformat() == "2026-04-16"
+    assert ny_late_same_day.date().isoformat() == "2026-04-23"
 
     adapter = SimulatedMegaAdapter(default_scenario=SimulatedScenario.CONFIRMED)
     with caplog.at_level(logging.INFO, logger="megalogin.activity.security"):
@@ -305,10 +306,10 @@ def test_due_same_day_run_including_utc_next_day_and_feb_to_mar_clamping(caplog)
     assert sched_ny.last_attempted_local_period == "2026-04"
     assert sched_ny.last_successful_scheduled_run_at == ny_late_same_day
     assert sched_ny.effective_local_period == "2026-05"
-    assert sched_ny.next_due_at == datetime(2026, 5, 15, 13, 0, tzinfo=dt_timezone.utc)
+    assert sched_ny.next_due_at == datetime(2026, 5, 22, 17, 0, tzinfo=dt_timezone.utc)
     assert sched_ny.schedule_revision == 2
 
-    # 2. Day-31 clamped to Feb 28 -> after running Feb 28, advances back to Mar 31
+    # 2. The February opportunity advances to the same day in March.
     link_clamp, sched_clamp = _setup_scheduled_link(
         owner,
         public_b64,
@@ -319,9 +320,9 @@ def test_due_same_day_run_including_utc_next_day_and_feb_to_mar_clamping(caplog)
         save_now_utc=datetime(2026, 2, 1, 8, 0, tzinfo=dt_timezone.utc),
     )
     assert sched_clamp.next_due_at == datetime(
-        2026, 2, 28, 9, 0, tzinfo=dt_timezone.utc
+        2026, 2, 22, 17, 0, tzinfo=dt_timezone.utc
     )
-    feb_due = datetime(2026, 2, 28, 9, 0, tzinfo=dt_timezone.utc)
+    feb_due = datetime(2026, 2, 22, 17, 0, tzinfo=dt_timezone.utc)
     summary_clamp = process_scheduled_mega_runs(
         private_key_b64=private_b64,
         adapter=adapter,
@@ -334,7 +335,7 @@ def test_due_same_day_run_including_utc_next_day_and_feb_to_mar_clamping(caplog)
     assert sched_clamp.last_successful_scheduled_run_at == feb_due
     assert sched_clamp.effective_local_period == "2026-03"
     assert sched_clamp.next_due_at == datetime(
-        2026, 3, 31, 9, 0, tzinfo=dt_timezone.utc
+        2026, 3, 22, 17, 0, tzinfo=dt_timezone.utc
     )
 
 
@@ -343,7 +344,7 @@ def test_never_runs_disabled_unverified_mfa_paused_ineligible_future_or_verifyin
     public_b64, private_b64 = _generate_keypair_b64()
     owner = _create_owner()
     save_now = datetime(2026, 4, 1, 8, 0, tzinfo=dt_timezone.utc)
-    due_now = datetime(2026, 4, 15, 9, 0, tzinfo=dt_timezone.utc)
+    due_now = datetime(2026, 4, 22, 17, 0, tzinfo=dt_timezone.utc)
 
     # 1. Disabled schedule
     link_disabled = _create_link(owner, public_b64, email="disabled@example.test")
@@ -393,7 +394,7 @@ def test_never_runs_disabled_unverified_mfa_paused_ineligible_future_or_verifyin
         private_b64,
         email="future@example.test",
         preferred_day=20,
-        save_now_utc=save_now,
+        save_now_utc=due_now,
     )
 
     # 6. Link with active MegaVerificationAttempt (queued or running)
@@ -453,7 +454,7 @@ def test_overdue_missed_day_and_multi_month_outage_reconciliation(caplog):
         save_now_utc=datetime(2026, 4, 1, 12, 0, tzinfo=dt_timezone.utc),
     )
     midnight_next_day = datetime(
-        2026, 4, 16, 0, 0, tzinfo=ZoneInfo("America/New_York")
+        2026, 4, 24, 0, 0, tzinfo=ZoneInfo("Asia/Manila")
     ).astimezone(dt_timezone.utc)
 
     with caplog.at_level(logging.WARNING, logger="megalogin.activity.security"):
@@ -488,7 +489,7 @@ def test_overdue_missed_day_and_multi_month_outage_reconciliation(caplog):
     assert sched_single.last_attempted_local_period == "2026-04"
     assert sched_single.effective_local_period == "2026-05"
     assert sched_single.next_due_at == datetime(
-        2026, 5, 15, 13, 0, tzinfo=dt_timezone.utc
+        2026, 5, 22, 17, 0, tzinfo=dt_timezone.utc
     )
 
     assert any(
@@ -511,7 +512,7 @@ def test_overdue_missed_day_and_multi_month_outage_reconciliation(caplog):
     )
     assert sched_outage.effective_local_period == "2026-02"
 
-    april_due = datetime(2026, 4, 15, 10, 0, tzinfo=dt_timezone.utc)
+    april_due = datetime(2026, 4, 22, 17, 0, tzinfo=dt_timezone.utc)
     adapter = SimulatedMegaAdapter(default_scenario=SimulatedScenario.CONFIRMED)
     summary_outage = process_scheduled_mega_runs(
         private_key_b64=private_b64,
@@ -539,7 +540,7 @@ def test_overdue_missed_day_and_multi_month_outage_reconciliation(caplog):
     assert sched_outage.last_attempted_local_period == "2026-04"
     assert sched_outage.effective_local_period == "2026-05"
     assert sched_outage.next_due_at == datetime(
-        2026, 5, 15, 9, 0, tzinfo=dt_timezone.utc
+        2026, 5, 22, 17, 0, tzinfo=dt_timezone.utc
     )
 
     # 3. Missed-only reconciliation leaves active verification link untouched
@@ -555,7 +556,7 @@ def test_overdue_missed_day_and_multi_month_outage_reconciliation(caplog):
     request_mega_link_verification(owner, link_id=link_verif.pk)
     assert (
         reconcile_overdue_schedules(
-            now_utc=datetime(2026, 4, 12, 8, 0, tzinfo=dt_timezone.utc),
+            now_utc=datetime(2026, 4, 24, 8, 0, tzinfo=dt_timezone.utc),
             link_id=link_verif.pk,
         )
         == 0
@@ -697,7 +698,7 @@ def test_scheduled_worker_adverse_simulated_scenarios_and_sanitized_logs(
     Schedule.objects.filter(pk=schedule.pk).update(
         last_successful_scheduled_run_at=prior_success_at
     )
-    due_now = datetime(2026, 4, 15, 9, 0, tzinfo=dt_timezone.utc)
+    due_now = datetime(2026, 4, 22, 17, 0, tzinfo=dt_timezone.utc)
 
     adapter = SimulatedMegaAdapter(default_scenario=scenario)
     with caplog.at_level(logging.INFO, logger="megalogin.activity.security"):
@@ -739,7 +740,7 @@ def test_scheduled_worker_adverse_simulated_scenarios_and_sanitized_logs(
     if expected_sched_enabled:
         assert schedule.effective_local_period == "2026-05"
         assert schedule.next_due_at == datetime(
-            2026, 5, 15, 9, 0, tzinfo=dt_timezone.utc
+            2026, 5, 22, 17, 0, tzinfo=dt_timezone.utc
         )
     else:
         assert schedule.effective_local_period == ""
@@ -771,7 +772,7 @@ def test_scheduled_worker_crypto_errors_and_unexpected_adapter_exceptions(caplog
     _, wrong_private_b64 = _generate_keypair_b64()
     owner = _create_owner()
     save_now = datetime(2026, 4, 1, 8, 0, tzinfo=dt_timezone.utc)
-    due_now = datetime(2026, 4, 15, 9, 0, tzinfo=dt_timezone.utc)
+    due_now = datetime(2026, 4, 22, 17, 0, tzinfo=dt_timezone.utc)
 
     # 1. CryptoError (wrong key)
     link_crypto, sched_crypto = _setup_scheduled_link(
@@ -1230,10 +1231,10 @@ def test_mid_flight_schedule_edit_preserves_owners_next_month_plan():
     assert exec_row.overall_outcome == Execution.OUTCOME_SUCCESSFUL
     assert link.automation_state == MegaLink.AUTOMATION_SCHEDULED
     assert sched.is_enabled is True
-    assert sched.preferred_day == 22
-    assert sched.time_zone == "America/New_York"
+    assert sched.preferred_day == 23
+    assert sched.time_zone == "Asia/Manila"
     assert sched.effective_local_period == "2026-05"
-    assert sched.next_due_at == datetime(2026, 5, 22, 13, 0, tzinfo=dt_timezone.utc)
+    assert sched.next_due_at == datetime(2026, 5, 22, 17, 0, tzinfo=dt_timezone.utc)
     assert sched.last_successful_scheduled_run_at == due_now
 
 
@@ -1323,7 +1324,7 @@ def test_crash_boundaries_stale_reconciliation_fresh_guard_and_late_worker_claim
 ):
     public_b64, private_b64 = _generate_keypair_b64()
     owner = _create_owner()
-    now = datetime(2026, 4, 15, 9, 30, tzinfo=dt_timezone.utc)
+    now = datetime(2026, 4, 22, 17, 30, tzinfo=dt_timezone.utc)
 
     # 1. Fresh running execution (> cutoff) is untouched by second tick
     link_fresh, sched_fresh = _setup_scheduled_link(
@@ -1340,7 +1341,7 @@ def test_crash_boundaries_stale_reconciliation_fresh_guard_and_late_worker_claim
         link=link_fresh,
         kind=Execution.KIND_SCHEDULED,
         effective_local_period="2026-04",
-        due_at=datetime(2026, 4, 15, 9, 0, tzinfo=dt_timezone.utc),
+        due_at=datetime(2026, 4, 22, 17, 0, tzinfo=dt_timezone.utc),
         credential_version=1,
         schedule_revision=sched_fresh.schedule_revision,
         status=Execution.STATUS_RUNNING,
@@ -1363,7 +1364,7 @@ def test_crash_boundaries_stale_reconciliation_fresh_guard_and_late_worker_claim
         link=link_stale,
         kind=Execution.KIND_SCHEDULED,
         effective_local_period="2026-04",
-        due_at=datetime(2026, 4, 15, 9, 0, tzinfo=dt_timezone.utc),
+        due_at=datetime(2026, 4, 22, 17, 0, tzinfo=dt_timezone.utc),
         credential_version=1,
         schedule_revision=sched_stale.schedule_revision,
         status=Execution.STATUS_RUNNING,
@@ -1431,6 +1432,27 @@ def test_crash_boundaries_stale_reconciliation_fresh_guard_and_late_worker_claim
         email="late-hung@example.test",
         save_now_utc=datetime(2026, 4, 1, 8, 0, tzinfo=dt_timezone.utc),
     )
+    waiting = process_scheduled_mega_runs(
+        private_key_b64=private_b64,
+        adapter=_ForbidAdapter(),
+        link_id=link_late.pk,
+        now_utc=now,
+    )
+    assert waiting["processed"] == 0
+    assert not Execution.objects.filter(link=link_late).exists()
+    assert (
+        reconcile_stale_executions(
+            now_utc=now + timedelta(minutes=16), link_id=link_fresh.pk
+        )
+        == 1
+    )
+    link_fresh.refresh_from_db()
+    assert link_fresh.automation_state == MegaLink.AUTOMATION_PAUSED
+    disable_mega_link_schedule(owner, link_id=link_late.pk)
+    _, sched_late = enable_mega_link_schedule(
+        owner, link_id=link_late.pk, now_utc=now + timedelta(minutes=16)
+    )
+    assert sched_late.effective_local_period == "2026-05"
     due_late = sched_late.next_due_at
     assert due_late is not None
 
@@ -1561,7 +1583,7 @@ def test_multi_link_independence_across_six_distinct_account_states():
     owner = _create_owner()
     feb_save = datetime(2026, 2, 1, 8, 0, tzinfo=dt_timezone.utc)
     apr_save = datetime(2026, 4, 1, 8, 0, tzinfo=dt_timezone.utc)
-    run_now = datetime(2026, 4, 15, 9, 0, tzinfo=dt_timezone.utc)
+    run_now = datetime(2026, 4, 22, 17, 0, tzinfo=dt_timezone.utc)
 
     link_ok, _ = _setup_scheduled_link(
         owner,
@@ -1593,7 +1615,7 @@ def test_multi_link_independence_across_six_distinct_account_states():
         private_b64,
         email="multi-missed@example.test",
         preferred_day=10,
-        save_now_utc=apr_save,
+        save_now_utc=datetime(2026, 3, 1, tzinfo=dt_timezone.utc),
     )
     link_disabled = _create_link(owner, public_b64, email="multi-disabled@example.test")
     _verify_link(owner, link_disabled, private_b64=private_b64)
@@ -1613,7 +1635,7 @@ def test_multi_link_independence_across_six_distinct_account_states():
         now_utc=run_now,
     )
     assert summary["missed"] == 1
-    assert summary["processed"] == 3
+    assert summary["processed"] == 4
     assert summary["cancelled"] == 0
 
     link_ok.refresh_from_db()
@@ -1640,9 +1662,17 @@ def test_multi_link_independence_across_six_distinct_account_states():
         == Execution.OUTCOME_UNCONFIRMED
     )
 
+    assert (
+        Execution.objects.get(
+            link=link_missed, effective_local_period="2026-04"
+        ).overall_outcome
+        == Execution.OUTCOME_SUCCESSFUL
+    )
     assert link_missed.automation_state == MegaLink.AUTOMATION_SCHEDULED
     assert (
-        Execution.objects.get(link=link_missed).overall_outcome
+        Execution.objects.get(
+            link=link_missed, effective_local_period="2026-03"
+        ).overall_outcome
         == Execution.OUTCOME_MISSED
     )
 
@@ -1995,7 +2025,7 @@ def test_account_mismatch_with_failed_or_unconfirmed_signout_resets_verification
         time_zone="UTC",
         save_now_utc=datetime(2026, 4, 1, 8, 0, tzinfo=dt_timezone.utc),
     )
-    due_now = datetime(2026, 4, 15, 9, 0, tzinfo=dt_timezone.utc)
+    due_now = datetime(2026, 4, 22, 17, 0, tzinfo=dt_timezone.utc)
 
     class _MismatchAndBadSignOutAdapter:
         def sign_in(self, *, account_identifier: str, secret: str) -> SignInResult:
@@ -2061,7 +2091,7 @@ def test_account_mismatch_with_failed_or_unconfirmed_signout_resets_verification
 def test_reconcile_stale_executions_sets_stale_credential_result_flag():
     public_b64, private_b64 = _generate_keypair_b64()
     owner = _create_owner()
-    now = datetime(2026, 4, 15, 9, 30, tzinfo=dt_timezone.utc)
+    now = datetime(2026, 4, 22, 17, 30, tzinfo=dt_timezone.utc)
 
     link_current, sched_current = _setup_scheduled_link(
         owner,
@@ -2074,7 +2104,7 @@ def test_reconcile_stale_executions_sets_stale_credential_result_flag():
         link=link_current,
         kind=Execution.KIND_SCHEDULED,
         effective_local_period="2026-04",
-        due_at=datetime(2026, 4, 15, 9, 0, tzinfo=dt_timezone.utc),
+        due_at=datetime(2026, 4, 22, 17, 0, tzinfo=dt_timezone.utc),
         credential_version=1,
         schedule_revision=sched_current.schedule_revision,
         status=Execution.STATUS_RUNNING,
@@ -2093,7 +2123,7 @@ def test_reconcile_stale_executions_sets_stale_credential_result_flag():
         link=link_rotated,
         kind=Execution.KIND_SCHEDULED,
         effective_local_period="2026-04",
-        due_at=datetime(2026, 4, 15, 9, 0, tzinfo=dt_timezone.utc),
+        due_at=datetime(2026, 4, 22, 17, 0, tzinfo=dt_timezone.utc),
         credential_version=1,
         schedule_revision=sched_rotated.schedule_revision,
         status=Execution.STATUS_RUNNING,

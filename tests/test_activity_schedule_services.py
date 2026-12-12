@@ -508,7 +508,7 @@ def test_verified_schedule_lifecycle_revisions_and_in_progress_semantics():
             now_utc=now_feb,
         )
 
-    # Enable -> clamps day 31 to Feb 28 09:00 EST (14:00 UTC)
+    # Enable on the February shared date.
     link, sched = enable_mega_link_schedule(
         owner,
         link_id=link.pk,
@@ -518,10 +518,10 @@ def test_verified_schedule_lifecycle_revisions_and_in_progress_semantics():
     assert sched.schedule_revision == 2
     assert sched.is_enabled is True
     assert sched.effective_local_period == "2026-02"
-    assert sched.next_due_at == datetime(2026, 2, 28, 14, 0, tzinfo=dt_timezone.utc)
+    assert sched.next_due_at == datetime(2026, 2, 22, 17, 0, tzinfo=dt_timezone.utc)
     assert link.automation_state == MegaLink.AUTOMATION_SCHEDULED
 
-    # Edit day & zone while enabled (enable=False keeps it enabled and recomputes)
+    # Legacy inputs cannot override the shared date.
     link, sched = save_mega_link_schedule(
         owner,
         link_id=link.pk,
@@ -533,10 +533,10 @@ def test_verified_schedule_lifecycle_revisions_and_in_progress_semantics():
     )
     assert sched.schedule_revision == 3
     assert sched.is_enabled is True
-    assert sched.preferred_day == 15
-    assert sched.time_zone == "Asia/Tokyo"
+    assert sched.preferred_day == 23
+    assert sched.time_zone == "Asia/Manila"
     assert sched.effective_local_period == "2026-02"
-    assert sched.next_due_at == datetime(2026, 2, 15, 0, 0, tzinfo=dt_timezone.utc)
+    assert sched.next_due_at == datetime(2026, 2, 22, 17, 0, tzinfo=dt_timezone.utc)
     assert link.automation_state == MegaLink.AUTOMATION_SCHEDULED
 
     # Disable via set_mega_automation_enabled(enabled=False) clears due/period, preserves day/zone
@@ -546,8 +546,8 @@ def test_verified_schedule_lifecycle_revisions_and_in_progress_semantics():
     assert sched.is_enabled is False
     assert sched.next_due_at is None
     assert sched.effective_local_period == ""
-    assert sched.preferred_day == 15
-    assert sched.time_zone == "Asia/Tokyo"
+    assert sched.preferred_day == 23
+    assert sched.time_zone == "Asia/Manila"
     assert sched.schedule_revision == 4
 
     # Idempotent disable does not bump revision
@@ -574,7 +574,7 @@ def test_verified_schedule_lifecycle_revisions_and_in_progress_semantics():
         now_utc=now_feb,
     )
     assert sched.effective_local_period == "2026-03"
-    assert sched.next_due_at == datetime(2026, 3, 20, 9, 0, tzinfo=dt_timezone.utc)
+    assert sched.next_due_at == datetime(2026, 3, 22, 17, 0, tzinfo=dt_timezone.utc)
     assert sched.last_successful_scheduled_run_at is None
     assert sched.schedule_revision == 6
 
@@ -599,7 +599,7 @@ def test_verified_schedule_lifecycle_revisions_and_in_progress_semantics():
     assert link.automation_state == MegaLink.AUTOMATION_IN_PROGRESS
     assert sched.is_enabled is True
     assert sched.effective_local_period == "2026-03"
-    assert sched.next_due_at == datetime(2026, 3, 25, 9, 0, tzinfo=dt_timezone.utc)
+    assert sched.next_due_at == datetime(2026, 3, 22, 17, 0, tzinfo=dt_timezone.utc)
     assert sched.last_successful_scheduled_run_at is None
     assert sched.schedule_revision == 7
 
@@ -615,7 +615,7 @@ def test_verified_schedule_lifecycle_revisions_and_in_progress_semantics():
     assert link.automation_state == MegaLink.AUTOMATION_IN_PROGRESS
     assert sched.is_enabled is True
     assert sched.effective_local_period == "2026-03"
-    assert sched.next_due_at == datetime(2026, 3, 26, 9, 0, tzinfo=dt_timezone.utc)
+    assert sched.next_due_at == datetime(2026, 3, 22, 17, 0, tzinfo=dt_timezone.utc)
     assert sched.schedule_revision == 8
 
     # Pausing via desired_enabled=False disables the schedule and resets automation_state
@@ -630,8 +630,8 @@ def test_verified_schedule_lifecycle_revisions_and_in_progress_semantics():
     )
     assert link.automation_state == MegaLink.AUTOMATION_DISABLED
     assert sched.is_enabled is False
-    assert sched.preferred_day == 27
-    assert sched.time_zone == "Asia/Tokyo"
+    assert sched.preferred_day == 23
+    assert sched.time_zone == "Asia/Manila"
     assert sched.next_due_at is None
     assert sched.effective_local_period == ""
     assert sched.schedule_revision == 9
@@ -718,8 +718,8 @@ def test_cross_link_credential_rotation_reverification_and_unlink_lifecycle():
     assert sched_a.is_enabled is False
     assert sched_a.next_due_at is None
     assert sched_a.effective_local_period == ""
-    assert sched_a.preferred_day == 28
-    assert sched_a.time_zone == "America/New_York"
+    assert sched_a.preferred_day == 23
+    assert sched_a.time_zone == "Asia/Manila"
     assert sched_a.schedule_revision == 2
 
     assert link_b.verification_state == MegaLink.VERIFICATION_VERIFIED
@@ -777,8 +777,8 @@ def test_cross_link_credential_rotation_reverification_and_unlink_lifecycle():
         assert sched_a.is_enabled is False
         assert sched_a.next_due_at is None
         assert sched_a.effective_local_period == ""
-        assert sched_a.preferred_day == 28
-        assert sched_a.time_zone == "America/New_York"
+        assert sched_a.preferred_day == 23
+        assert sched_a.time_zone == "Asia/Manila"
         assert sched_a.schedule_revision == rev_before_fail + 1
 
         assert link_b.automation_state == MegaLink.AUTOMATION_SCHEDULED
@@ -900,7 +900,7 @@ def test_concurrent_save_expected_revision_enforces_optimistic_concurrency():
     assert sorted(outcomes_1) == ["conflict", "saved"]
     sched = Schedule.objects.get(link=link)
     assert sched.schedule_revision == 1
-    assert sched.preferred_day in (10, 20)
+    assert sched.preferred_day == 23
     assert sched.is_enabled is True
 
     # Race 2: concurrent update with expected_revision=1
@@ -936,8 +936,8 @@ def test_concurrent_save_expected_revision_enforces_optimistic_concurrency():
     assert sorted(outcomes_2) == ["conflict", "saved"]
     sched.refresh_from_db()
     assert sched.schedule_revision == 2
-    assert sched.preferred_day in (11, 22)
-    assert sched.time_zone == "Asia/Tokyo"
+    assert sched.preferred_day == 23
+    assert sched.time_zone == "Asia/Manila"
 
 
 @pytest.mark.django_db
@@ -1205,7 +1205,7 @@ def test_save_schedule_desired_enabled_pause_and_in_progress_preview_and_logs(ca
         assert sched_b.is_enabled is True
         assert sched_b.effective_local_period == "2026-04"
         assert sched_b.next_due_at == datetime(
-            2026, 4, 20, 7, 0, tzinfo=dt_timezone.utc
+            2026, 4, 22, 17, 0, tzinfo=dt_timezone.utc
         )
 
         # 2. Pause already-enabled scheduled link via desired_enabled=False
@@ -1220,8 +1220,8 @@ def test_save_schedule_desired_enabled_pause_and_in_progress_preview_and_logs(ca
         )
         assert link_sched.automation_state == MegaLink.AUTOMATION_DISABLED
         assert sched_a.is_enabled is False
-        assert sched_a.preferred_day == 18
-        assert sched_a.time_zone == "Asia/Tokyo"
+        assert sched_a.preferred_day == 23
+        assert sched_a.time_zone == "Asia/Manila"
         assert sched_a.next_due_at is None
         assert sched_a.effective_local_period == ""
 
@@ -1238,8 +1238,8 @@ def test_save_schedule_desired_enabled_pause_and_in_progress_preview_and_logs(ca
             )
         assert link_prog.automation_state == MegaLink.AUTOMATION_DISABLED
         assert sched_b.is_enabled is False
-        assert sched_b.preferred_day == 24
-        assert sched_b.time_zone == "America/New_York"
+        assert sched_b.preferred_day == 23
+        assert sched_b.time_zone == "Asia/Manila"
         assert sched_b.next_due_at is None
         assert sched_b.effective_local_period == ""
 

@@ -15,18 +15,23 @@ from django.utils import timezone
 
 from megalogin.accounts.models import Owner
 from megalogin.activity.calendar import (
+    SHARED_DAY,
+    SHARED_ZONE,
     InvalidScheduleInputError,
     ScheduledSlot,
     _validate_now_utc,
-    calculate_next_scheduled_run,
+    next_shared_slot,
+    shared_slot,
     validate_iana_timezone,
     validate_preferred_day,
 )
 from megalogin.activity.history import retained_executions
-from megalogin.activity.models import Execution, Schedule
+from megalogin.activity.models import Execution, Schedule, SharedCalendar
 from megalogin.mega.models import MegaLink, MegaVerificationAttempt
 from megalogin.mega.provider import LiveMegaDisabledError
 from megalogin.mega.services import MegaLinkError, MegaLinkNotFoundError
+
+from .backup_requests import changed
 
 logger = logging.getLogger("megalogin.activity.security")
 
@@ -384,6 +389,34 @@ def get_owner_link_schedule(
     return _get_prefetched_schedule(link)
 
 
+def _participation_slot(
+    link: MegaLink, schedule: Schedule | None, now: datetime
+) -> ScheduledSlot:
+    if (
+        schedule
+        and schedule.calendar_id
+        and schedule.is_enabled
+        and schedule.next_due_at
+        and schedule.next_due_at <= now
+        and link.automation_state == MegaLink.AUTOMATION_SCHEDULED
+    ):
+        # A repeated save must not erase a due or elapsed opportunity.
+        return shared_slot(*map(int, schedule.effective_local_period.split("-")))
+    periods = set(
+        _attempted_periods_for_link(link, schedule, now, time_zone=SHARED_ZONE)
+    )
+    local = now.astimezone(ZoneInfo(SHARED_ZONE))
+    if link.automation_state == MegaLink.AUTOMATION_IN_PROGRESS:
+        periods.add(local.strftime("%Y-%m"))
+    for period, claimed in Execution.objects.filter(
+        link=link, kind=Execution.KIND_SCHEDULED
+    ).values_list("effective_local_period", "claimed_at"):
+        periods.add(period)
+        if claimed:
+            periods.add(claimed.astimezone(ZoneInfo(SHARED_ZONE)).strftime("%Y-%m"))
+    return next_shared_slot(now_utc=now, excluded_periods=periods)
+
+
 def preview_mega_link_schedule(
     owner: Owner,
     *,
@@ -400,22 +433,13 @@ def preview_mega_link_schedule(
     if link is None:
         raise MegaLinkNotFoundError("Linked MEGA account was not found.")
 
-    validated_day = validate_preferred_day(preferred_day)
-    tz_name = validate_iana_timezone(time_zone)
+    validate_preferred_day(preferred_day)
+    validate_iana_timezone(time_zone)
+    validated_day, tz_name = SHARED_DAY, SHARED_ZONE
     effective_now = _resolve_now_utc(now_utc)
     schedule = _get_prefetched_schedule(link)
 
-    slot = calculate_next_scheduled_run(
-        preferred_day=validated_day,
-        time_zone=tz_name,
-        now_utc=effective_now,
-        attempted_local_periods=_attempted_periods_for_link(
-            link, schedule, effective_now, time_zone=tz_name
-        ),
-        current_month_in_progress=(
-            link.automation_state == MegaLink.AUTOMATION_IN_PROGRESS
-        ),
-    )
+    slot = _participation_slot(link, schedule, effective_now)
     is_simulated = _is_simulated_scheduling_mode()
     can_enable, _, blocked_reason = _evaluate_link_enablement(
         link,
@@ -445,8 +469,9 @@ def save_mega_link_schedule(
     expected_revision: int | None = None,
     now_utc: datetime | None = None,
 ) -> tuple[MegaLink, Schedule]:
-    validated_day = validate_preferred_day(preferred_day)
-    tz_name = validate_iana_timezone(time_zone)
+    validate_preferred_day(preferred_day)
+    validate_iana_timezone(time_zone)
+    validated_day, tz_name = SHARED_DAY, SHARED_ZONE
     effective_now = _resolve_now_utc(now_utc)
     if desired_enabled is True or (desired_enabled is None and enable):
         _ensure_simulated_scheduling_only()
@@ -464,6 +489,10 @@ def save_mega_link_schedule(
         schedule = Schedule.objects.select_for_update().filter(link=link).first()
         _validate_expected_revision(expected_revision, schedule)
 
+        if schedule is not None and schedule.calendar_id is None:
+            raise ScheduleEnablementBlockedError(
+                "Review the shared calendar transition first."
+            )
         already_enabled = schedule is not None and schedule.is_enabled
         should_be_enabled = (
             desired_enabled
@@ -481,17 +510,7 @@ def save_mega_link_schedule(
                 schedule=schedule,
                 allow_in_progress=already_enabled,
             )
-            slot = calculate_next_scheduled_run(
-                preferred_day=validated_day,
-                time_zone=tz_name,
-                now_utc=effective_now,
-                attempted_local_periods=_attempted_periods_for_link(
-                    link, schedule, effective_now, time_zone=tz_name
-                ),
-                current_month_in_progress=(
-                    link.automation_state == MegaLink.AUTOMATION_IN_PROGRESS
-                ),
-            )
+            slot = _participation_slot(link, schedule, effective_now)
             next_due_at: datetime | None = slot.utc_datetime
             effective_local_period = slot.effective_local_period
             save_reason: str = slot.reason
@@ -501,8 +520,23 @@ def save_mega_link_schedule(
             effective_local_period = ""
             save_reason = "saved_disabled"
 
+        has_changes = (
+            schedule is None
+            or schedule.is_enabled != should_be_enabled
+            or schedule.next_due_at != next_due_at
+        )
         if schedule is None:
+            calendar, _ = SharedCalendar.objects.get_or_create(
+                owner=owner,
+                defaults={
+                    "activated_at": effective_now,
+                    "first_period": next_shared_slot(
+                        now_utc=effective_now
+                    ).effective_local_period,
+                },
+            )
             schedule = Schedule.objects.create(
+                calendar=calendar,
                 link=link,
                 preferred_day=validated_day,
                 time_zone=tz_name,
@@ -543,6 +577,8 @@ def save_mega_link_schedule(
         ):
             link.automation_state = MegaLink.AUTOMATION_DISABLED
             link.save(update_fields=["automation_state", "updated_at"])
+        if has_changes:
+            changed()
 
     _log_schedule_event(
         level=logging.INFO,
@@ -601,6 +637,10 @@ def enable_mega_link_schedule(
             raise ScheduleNotConfiguredError(_UNCONFIGURED_SCHEDULE_MESSAGE)
 
         _validate_expected_revision(expected_revision, schedule)
+        if schedule.calendar_id is None:
+            raise ScheduleEnablementBlockedError(
+                "Review the shared calendar transition first."
+            )
 
         _require_link_enablement(
             owner_id=owner.pk,
@@ -608,15 +648,12 @@ def enable_mega_link_schedule(
             schedule=schedule,
         )
 
-        slot = calculate_next_scheduled_run(
-            preferred_day=schedule.preferred_day,
-            time_zone=schedule.time_zone,
-            now_utc=effective_now,
-            attempted_local_periods=_attempted_periods_for_link(
-                link, schedule, effective_now, time_zone=schedule.time_zone
-            ),
-            current_month_in_progress=False,
-        )
+        if (
+            schedule.is_enabled
+            and link.automation_state == MegaLink.AUTOMATION_SCHEDULED
+        ):
+            return link, schedule
+        slot = _participation_slot(link, schedule, effective_now)
         schedule.is_enabled = True
         schedule.effective_local_period = slot.effective_local_period
         schedule.next_due_at = slot.utc_datetime
@@ -634,6 +671,7 @@ def enable_mega_link_schedule(
         if link.automation_state != MegaLink.AUTOMATION_SCHEDULED:
             link.automation_state = MegaLink.AUTOMATION_SCHEDULED
             link.save(update_fields=["automation_state", "updated_at"])
+        changed()
 
     _log_schedule_event(
         level=logging.INFO,
@@ -685,6 +723,9 @@ def disable_mega_link_schedule(
         if link.automation_state != MegaLink.AUTOMATION_DISABLED:
             link.automation_state = MegaLink.AUTOMATION_DISABLED
             link.save(update_fields=["automation_state", "updated_at"])
+
+        if schedule_changed:
+            changed()
 
     if schedule is not None and schedule_changed:
         _log_schedule_event(

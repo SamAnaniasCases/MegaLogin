@@ -13,6 +13,7 @@ from django.db import transaction
 from django.utils import timezone
 from nacl.exceptions import CryptoError
 
+from megalogin.activity.backup_requests import changed
 from megalogin.activity.services import suspend_schedule_for_locked_link
 from megalogin.mega.crypto import (
     CredentialEnvelopeBindingError,
@@ -133,6 +134,9 @@ def reconcile_stale_verifications(*, max_age_seconds: int = 900) -> int:
             reconciled_records.append(
                 (attempt.pk, attempt.link_id, attempt.credential_version)
             )
+
+        if reconciled_records:
+            changed()
 
     for attempt_id, link_id, credential_version in reconciled_records:
         logger.warning(
@@ -552,6 +556,8 @@ def _persist_verification_result(
                         suspend_schedule_for_locked_link(
                             link, reason="verification_failed"
                         )
+
+                changed()
 
     if link_removed:
         log_fn = (
