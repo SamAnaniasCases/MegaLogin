@@ -327,6 +327,29 @@ def test_stage_evidence(
     assert row.overall_outcome == stored
 
 
+@pytest.mark.parametrize(
+    "code", ["network_error", "provider_error", "account_mismatch"]
+)
+def test_unknown_signin_with_descriptive_failure_code(code):
+    row = Execution(
+        status=Execution.STATUS_COMPLETED,
+        overall_outcome=Execution.OUTCOME_UNCONFIRMED,
+        signin_outcome=Execution.SIGNIN_UNKNOWN,
+        signout_outcome=Execution.SIGNOUT_NOT_ATTEMPTED,
+        failure_code=code,
+    )
+
+    display = describe_outcome(row)
+
+    assert display.overall == "Unconfirmed"
+    assert display.signin == "Unknown"
+    assert display.signout == "Not attempted"
+    assert display.reason == "The authentication outcome could not be confirmed."
+    assert display.action == "Sign in directly through MEGA."
+    assert display.closure_warning
+    assert row.overall_outcome == Execution.OUTCOME_UNCONFIRMED
+
+
 @pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize(
     "case", ["mismatch", "missing_handle", "logout_exception", "lost", "rotated"]

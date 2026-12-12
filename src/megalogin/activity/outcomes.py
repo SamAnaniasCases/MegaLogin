@@ -29,6 +29,13 @@ _CREDENTIAL_CHECK_FAILED = (
     "Stored credentials could not be checked safely.",
     _UPDATE_CREDENTIALS,
 )
+_FAILURE_SIGNIN_STAGES = {
+    "account_mismatch": Execution.SIGNIN_CONFIRMED,
+    "credential_binding_mismatch": Execution.SIGNIN_NOT_ATTEMPTED,
+    "credential_decryption_failed": Execution.SIGNIN_NOT_ATTEMPTED,
+    "network_error": Execution.SIGNIN_ERROR,
+    "provider_error": Execution.SIGNIN_ERROR,
+}
 _FAILURE_GUIDANCE = {
     "account_mismatch": (
         "Sign-in returned a different account.",
@@ -88,12 +95,18 @@ class OutcomeDisplay:
 
 def _completed_outcome(row: Execution | MegaVerificationAttempt) -> str:
     code = row.failure_code
+    if row.signin_outcome == Execution.SIGNIN_UNKNOWN:
+        return "Unconfirmed"
     if code and code not in _FAILURE_GUIDANCE:
         return "Unconfirmed"
     if code in ("worker_interrupted", "unknown_error"):
         return "Unconfirmed"
-    if code == "account_mismatch":
-        return "Failed"
+    if code in _FAILURE_SIGNIN_STAGES:
+        return (
+            "Failed"
+            if row.signin_outcome == _FAILURE_SIGNIN_STAGES[code]
+            else "Unconfirmed"
+        )
     if row.overall_outcome == Execution.OUTCOME_MISSED:
         return "Missed"
     if (
@@ -108,13 +121,6 @@ def _completed_outcome(row: Execution | MegaVerificationAttempt) -> str:
     if row.signin_outcome in (
         Execution.SIGNIN_AUTH_REQUIRED,
         Execution.SIGNIN_REJECTED,
-    ):
-        return "Failed"
-    if code in (
-        "credential_binding_mismatch",
-        "credential_decryption_failed",
-        "network_error",
-        "provider_error",
     ):
         return "Failed"
     return "Unconfirmed"
@@ -132,7 +138,14 @@ def describe_outcome(row: Execution | MegaVerificationAttempt) -> OutcomeDisplay
     action = ""
     if row.status == Execution.STATUS_COMPLETED:
         overall = _completed_outcome(row)
-        if overall != "Successful":
+        if overall == "Unconfirmed":
+            reason, action = _UNCERTAIN
+            if (
+                row.failure_code == "worker_interrupted"
+                and row.signin_outcome == Execution.SIGNIN_NOT_ATTEMPTED
+            ):
+                reason, action = _FAILURE_GUIDANCE["worker_interrupted"]
+        elif overall != "Successful":
             stage_guidance = {
                 "Missed": _ELAPSED,
                 "Partial": _CLOSURE,
