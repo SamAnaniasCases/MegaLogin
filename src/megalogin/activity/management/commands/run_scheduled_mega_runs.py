@@ -8,8 +8,13 @@ from typing import Any
 
 from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError, CommandParser
+from django.utils import timezone
 
 from megalogin.activity.calendar import InvalidScheduleInputError
+from megalogin.activity.notice_delivery import (
+    deliver_due_notices,
+    require_notice_worker,
+)
 from megalogin.activity.worker_service import process_scheduled_mega_runs
 from megalogin.mega.crypto import CredentialEncryptionConfigError
 from megalogin.mega.provider import (
@@ -101,6 +106,10 @@ class Command(BaseCommand):
 
         private_key_b64 = getattr(settings, "CREDENTIAL_PRIVATE_KEY", "")
         try:
+            require_notice_worker()
+        except (ValueError, RuntimeError) as exc:
+            raise CommandError(str(exc)) from None
+        try:
             adapter = get_mega_provider_adapter(scenario=resolved_scenario)
             summary = process_scheduled_mega_runs(
                 private_key_b64=private_key_b64,
@@ -116,4 +125,7 @@ class Command(BaseCommand):
         ) as exc:
             raise CommandError(str(exc)) from exc
 
+        deliver_due_notices(
+            now_utc=parsed_now or timezone.now(), link_id=parsed_link_id
+        )
         self.stdout.write(json.dumps(summary, sort_keys=True))

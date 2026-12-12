@@ -1,0 +1,79 @@
+{% load tz %}
+{% if not history %}
+<dt class="col-sm-4">Eligibility</dt>
+<dd class="col-sm-8">Eligible personal account (owner-confirmed)</dd>
+{% endif %}
+<dt class="col-sm-4">Verification</dt>
+<dd class="col-sm-8">
+  {{ entry.verification_state_label }}
+  {% if link.verification_state == "verified" and link.verified_at %}
+    <div class="form-text mt-1">
+      Confirmed {{ link.verified_at|utc|date:"Y-m-d H:i T" }} (credential version {{ link.verified_credential_version }})
+    </div>
+  {% endif %}
+</dd>
+<dt class="col-sm-4">Automation</dt>
+<dd class="col-sm-8">
+  {{ entry.automation_state_label }}
+  {% if not history or link.automation_state == "paused" %}
+    <div class="form-text mt-1">{{ entry.automation_guidance_message }}</div>
+  {% endif %}
+</dd>
+{% if not history %}
+<dt class="col-sm-4">Credentials</dt>
+<dd class="col-sm-8">
+  Credential version {{ link.current_credential_version }}
+  (updated {{ link.credentials_updated_at|utc|date:"Y-m-d H:i T" }})
+</dd>
+{% endif %}
+<dt class="col-sm-4">Monthly schedule</dt>
+<dd class="col-sm-8">
+  <div>{{ entry.schedule_summary_label }}</div>
+  <div class="form-text mt-1">{{ entry.schedule_detail_text }}</div>
+</dd>
+<dt class="col-sm-4">Last confirmed sign-in</dt>
+<dd class="col-sm-8">
+  {% if link.last_confirmed_signin_at %}
+    <time datetime="{{ link.last_confirmed_signin_at|utc|date:'c' }}">{{ link.last_confirmed_signin_at|utc|date:"Y-m-d H:i T" }}</time>
+  {% elif link.legacy_confirmation %}
+    Confirmed by <time datetime="{{ link.legacy_confirmation|utc|date:'c' }}">{{ link.legacy_confirmation|utc|date:"Y-m-d H:i T" }}</time> (completion time)
+  {% else %}
+    No confirmed sign-in recorded.
+  {% endif %}
+</dd>
+<dt class="col-sm-4">Last successful scheduled run</dt>
+<dd class="col-sm-8">
+  {% if entry.schedule.last_successful_scheduled_run_at %}
+    <time datetime="{{ entry.schedule.last_successful_scheduled_run_at|utc|date:'c' }}">{{ entry.last_successful_run_text }}</time>
+  {% else %}
+    {{ entry.last_successful_run_text }}
+  {% endif %}
+</dd>
+{% if entry.empty_history %}
+  <dt class="col-sm-4">Activity</dt>
+  <dd class="col-sm-8">{{ entry.empty_history }}</dd>
+{% endif %}
+{% if link.has_issues %}
+  <dt class="col-sm-4">Scheduled issues</dt>
+  <dd class="col-sm-8">
+    {% if entry.attention %}
+      {% with problem=entry.attention %}
+        <div role="alert" class="alert alert-warning py-2 px-3 mb-2">
+          <strong>{{ link.unresolved_count }} unresolved notice{{ link.unresolved_count|pluralize }}</strong>
+          <div>{{ problem.notice_label }} · {{ problem.outcome.overall }} scheduled run</div>
+          <time datetime="{{ problem.observed_at|utc|date:'c' }}">{{ problem.observed_at|utc|date:"Y-m-d H:i T" }}</time>
+          <div class="small mt-1">Sign-in: {{ problem.outcome.signin }} · Sign-out: {{ problem.outcome.signout }}</div>
+          <div class="mt-1">
+            {{ problem.outcome.reason }} {{ problem.outcome.closure_warning }}
+            {% if problem.outcome.closure_warning and problem.outcome.overall != "Partial" %}Review your active sessions directly in MEGA.{% endif %}
+            {{ problem.outcome.action }}
+          </div>
+          {% if not history and not entry.exec_show_manual_mega_link %}
+            <a class="alert-link" href="https://mega.nz/login" rel="noopener noreferrer" target="_blank">Open MEGA sign-in</a>
+          {% endif %}
+        </div>
+      {% endwith %}
+    {% endif %}
+    <a href="{% url 'activity_history' %}?link={{ link.pk }}&amp;attention=1">Review scheduled issues</a>
+  </dd>
+{% endif %}

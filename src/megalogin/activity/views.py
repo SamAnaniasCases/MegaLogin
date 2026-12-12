@@ -4,14 +4,26 @@ import uuid
 from typing import Any, TypeVar
 
 from django import forms
-from django.http import Http404, HttpRequest, HttpResponseBase, QueryDict
+from django.http import (
+    Http404,
+    HttpRequest,
+    HttpResponseBadRequest,
+    HttpResponseBase,
+    HttpResponseNotFound,
+    QueryDict,
+)
 from django.shortcuts import redirect, render
 from django.urls import reverse
-from django.views.decorators.http import require_http_methods, require_POST
+from django.views.decorators.http import require_GET, require_http_methods, require_POST
 
 from megalogin.accounts.decorators import no_store, owner_required
 from megalogin.accounts.models import Owner
-from megalogin.accounts.views import build_dashboard_context, format_schedule_instant
+from megalogin.accounts.views import (
+    build_dashboard_context,
+    build_link_entries,
+    format_schedule_instant,
+)
+from megalogin.activity import history
 from megalogin.activity.calendar import InvalidScheduleInputError
 from megalogin.activity.forms import ScheduleEditForm, ScheduleEnableConfirmForm
 from megalogin.activity.models import Schedule
@@ -29,8 +41,13 @@ from megalogin.activity.services import (
     request_manual_mega_test,
     save_mega_link_schedule,
 )
+from megalogin.mega.models import MegaLink
 from megalogin.mega.provider import LiveMegaDisabledError
-from megalogin.mega.services import MegaLinkNotFoundError, get_owner_mega_link
+from megalogin.mega.services import (
+    MegaLinkNotFoundError,
+    dashboard_rows_for_links,
+    get_owner_mega_link,
+)
 
 _FormT = TypeVar("_FormT", bound=forms.Form)
 
@@ -56,6 +73,62 @@ def _require_owner() -> Owner:
     if owner is None:
         raise Http404("Owner not found.")
     return owner
+
+
+@no_store
+@owner_required
+@require_GET
+def activity_history_view(request: HttpRequest) -> HttpResponseBase:
+    bad_request = HttpResponseBadRequest(
+        "Invalid activity filters.", content_type="text/plain"
+    )
+    raw_query = request.META.get("QUERY_STRING", "")
+    if len(raw_query) > 1024 or raw_query.count("&") > 3:
+        return bad_request
+    filters = request.GET
+    if any(
+        name not in {"link", "kind", "attention", "cursor"} or len(values) != 1
+        for name, values in filters.lists()
+    ):
+        return bad_request
+    if "attention" in filters and filters["attention"] != "1":
+        return bad_request
+    kind = filters.get("kind") or None
+    attention = "attention" in filters
+    raw_id = filters.get("link", "")
+    missing = HttpResponseNotFound("Account not found.", content_type="text/plain")
+    try:
+        link_id = uuid.UUID(raw_id) if raw_id else None
+    except ValueError:
+        return missing
+    if link_id and str(link_id) != raw_id.lower():
+        return missing
+    try:
+        page = history.activity_page(
+            _require_owner(),
+            link_id=link_id,
+            kind=kind,
+            attention=attention,
+            cursor=filters.get("cursor"),
+            now_utc=history.read_now(),
+        )
+    except MegaLink.DoesNotExist:
+        return missing
+    except ValueError:
+        return bad_request
+    rows = dashboard_rows_for_links([summary.link for summary in page.summaries])
+    return render(
+        request,
+        "activity/history.html",
+        {
+            "page": page,
+            "current_entries": build_link_entries(rows),
+            "selected_link": link_id,
+            "kind": kind,
+            "attention": attention,
+            "filtered": bool(kind or attention or "cursor" in filters),
+        },
+    )
 
 
 def _build_preview_context(

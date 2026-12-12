@@ -22,6 +22,7 @@ from megalogin.activity.calendar import (
     validate_iana_timezone,
     validate_preferred_day,
 )
+from megalogin.activity.history import retained_executions
 from megalogin.activity.models import Execution, Schedule
 from megalogin.mega.models import MegaLink, MegaVerificationAttempt
 from megalogin.mega.provider import LiveMegaDisabledError
@@ -250,11 +251,12 @@ def latest_scheduled_executions_by_link_id(
     if not link_ids:
         return {}
     executions = (
-        Execution.objects.filter(
+        retained_executions()
+        .filter(
             link_id__in=list(link_ids),
             kind=Execution.KIND_SCHEDULED,
         )
-        .order_by("link_id", "-created_at", "-id")
+        .order_by("link_id", "-active_work", "-observed_at", "-id")
         .distinct("link_id")
     )
     return {execution.link_id: execution for execution in executions}
@@ -267,8 +269,9 @@ def latest_executions_by_link_id(
     if not link_ids:
         return {}, {}
     executions = (
-        Execution.objects.filter(link_id__in=list(link_ids))
-        .order_by("link_id", "kind", "-created_at", "-id")
+        retained_executions()
+        .filter(link_id__in=list(link_ids))
+        .order_by("link_id", "kind", "-active_work", "-observed_at", "-id")
         .distinct("link_id", "kind")
     )
     scheduled_by_link_id: dict[uuid.UUID, Execution] = {}

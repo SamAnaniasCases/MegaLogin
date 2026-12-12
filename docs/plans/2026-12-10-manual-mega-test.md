@@ -3,10 +3,10 @@
 > **For agentic workers:** REQUIRED SUB-SKILL: Use `superpowers:subagent-driven-development` (recommended) or `superpowers:executing-plans` to implement this plan task-by-task after owner approval. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 - **Roadmap phase** [5. Personal app with simulated MEGA](../ROADMAP.md#phase-timeline)
-- **Status** In progress
+- **Status** Done
 - **Created** 2026-12-10
-- **Last updated** 2026-12-10
-- **Completed** _Pending verification_
+- **Last updated** 2026-12-12
+- **Completed** 2026-12-12
 
 **Goal** Let the single website owner trigger an on-demand simulated MEGA sign-in and immediate scoped sign-out test (`Test now`) for any verified, eligible personally owned linked account—whether monthly scheduling is enabled or disabled—via an atomic `POST /mega/links/<uuid:link_id>/test/` queueing route, a dedicated worker command (`run_manual_mega_tests`), and separate `Latest manual test` stage-outcome rendering on `/dashboard/`, reusing the existing PostgreSQL 17 `Execution` model with zero schema migrations while keeping live MEGA disabled throughout Phase 5.
 
@@ -240,7 +240,7 @@
 - `pip-audit --strict --no-deps --disable-pip` -> `No known vulnerabilities found`
 - Alpine `Dockerfile` build + PG17 migration + `zoneinfo` (`598` timezones) + worker `check` + `run_scheduled_mega_runs` + `run_manual_mega_tests` + negative web `E003` + `aquasec/trivy:0.77.0` (`HIGH,CRITICAL`, `--ignore-unfixed`) -> exit 0 (`0` findings)
 - Gitleaks `v8.24.3` git (`c4e9ee1..fe91f31`: 4 commits) and clean `.tar` archive dir scan -> `no leaks found`; `"C:\Program Files\Git\bin\bash.exe" -n scripts/ci/image.sh` -> exit 0 (pure LF, 0 `\r` bytes)
-- Hosted `PR baseline` awaits push / PR creation.
+- [Hosted PR baseline](https://github.com/SamAnaniasCases/MegaLogin/actions/runs/48943542402) passed for `356f5bb`, the head of [PR #8](https://github.com/SamAnaniasCases/MegaLogin/pull/8). Scaffold QA, Dependency audit, Secret scan, and Image migration and scan all passed.
 
 ## Acceptance criteria
 
@@ -254,7 +254,7 @@
 | `/dashboard/` renders **Test now** on verified, eligible links (disabled when an active operation is in progress; hidden on unverified/`Authentication required` links) and renders `Latest manual test` separately from `Latest verification` and `Latest scheduled run` (only when a `manual_test` exists) with outcome, timestamp, separate `Sign-in`/`Sign-out` stages, open-session `role="alert"` warnings, manual MEGA link where appropriate, and simulated-mode / Phase 5 / schedule-immutability copy — while preserving zero `ciphertext` queries, `Cache-Control: no-store`, `list_owner_mega_links_for_dashboard` 2-query contract, `build_dashboard_context` 3-query budget, secret-canary non-leakage, and all 483 existing tests & 6 Chromium strict-mode invariants unchanged. | `tests/test_activity_manual_test_views.py`, `tests/browser/test_activity_manual_test_journey.py`, full `pytest -q`, `scripts/ci/secrets.sh`. |
 | Full QA, security, and container verification passes (`ruff`, `mypy`, Django deploy checks, PostgreSQL 17 migrations check, all unit/PG17/view/Chromium tests, `pip-audit`, Gitleaks, Alpine `Dockerfile` build/migration/`zoneinfo`/`run_scheduled_mega_runs`/`run_manual_mega_tests`/Trivy). | Full local & hosted PR CI run (`scripts/ci/{qa,secrets,image}.sh` + `pip-audit`). |
 
-- [ ] All F-05 acceptance criteria above are verified on disposable PostgreSQL 17 and green hosted `PR baseline`.
+- [x] All F-05 acceptance criteria above are verified on disposable PostgreSQL 17 and green hosted `PR baseline`.
 - [x] All 483 existing F-01, F-02, F-03, F-06, F-04, scaffold, and Playwright Chromium tests continue to pass unchanged.
 - [x] Live MEGA access and live scheduling remain strictly disabled throughout Phase 5; Phase 4 cloud gates (V-01, V-02) remain open and V-03 remains recorded as waived by owner (unverified).
 
@@ -265,3 +265,4 @@
 | 2026-12-10 | Plan drafted | Marked merged F-04 plan **Done** (`1fa417a`, PR #7, 483 passing tests), created F-05 implementation plan, and linked F-05 from Phase 5 in [ROADMAP.md](../ROADMAP.md). | Owner review of F-05 plan and open decisions (worker CLI command shape, adverse/interrupted manual test behavior on verification and enabled schedules, docs commit/branch handling, and execution approach) before implementing F-05. |
 | 2026-12-10 | Decisions confirmed & branch created | Owner approved F-05 plan, all 4 recommended decisions, and subagent-driven development. Committed F-04 Done and F-05 plan on `main` and branched `feat/manual-mega-test`. | Implement Tasks 1–4 against disposable PostgreSQL 17. |
 | 2026-12-10 | F-05 implemented & locally verified (`feat/manual-mega-test`) | Completed Tasks 1–4 (`6e7ba1d`, `797e90c`, `c1cf6bc`, `fe91f31`) with zero schema migrations. Whole-branch `pro` review (`4fabec9e`): **Approved with Minor notes**. Local verification on PG17: `536 passed in 429.01s`, `ruff` & `mypy` clean, `pip-audit` clean, Gitleaks `no leaks found`, Alpine `Dockerfile` + PG17 + `run_manual_mega_tests` + Trivy `0.77.0` exit 0. | Push `feat/manual-mega-test` & run hosted `PR baseline` CI on owner approval; update status to **Done** upon merge. |
+| 2026-12-12 | Merged to `main` and marked **Done** | PR #8 merged as `f8b82d3` with the same tree as `356f5bb`. [Hosted checks](https://github.com/SamAnaniasCases/MegaLogin/actions/runs/48943542402) passed alongside the recorded 536 local tests. | Review the [F-07 plan](2026-12-12-status-activity-notices.md). |

@@ -5,7 +5,7 @@ import re
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from typing import TypedDict
 
 from django.conf import settings
@@ -72,6 +72,16 @@ class AuthCycleResult:
     overall_outcome: str
     failure_code: str
     cancelled: bool = False
+    signin_confirmed_at: datetime | None = None
+
+
+def record_confirmed_signin(link: MegaLink, result: AuthCycleResult) -> None:
+    """Advance the summary for a locked link after revalidating its claim."""
+    confirmed_at = result.signin_confirmed_at
+    previous = link.last_confirmed_signin_at
+    if confirmed_at is not None and (previous is None or confirmed_at > previous):
+        link.last_confirmed_signin_at = confirmed_at
+        link.save(update_fields=["last_confirmed_signin_at"])
 
 
 def _sanitize_failure_code(raw_code: str, *, default: str) -> str:
@@ -269,6 +279,7 @@ def run_credential_auth_cycle(
     expected_account_identifier: str,
     adapter: MegaProviderAdapter,
     pre_signin_check: Callable[[], str | None] | None = None,
+    now_utc: datetime | None = None,
 ) -> AuthCycleResult:
     """Decrypt credentials, optionally revalidate, and run sign-in/sign-out outside DB transactions."""
     decrypted: DecryptedCredentialEnvelope | None = None
@@ -332,16 +343,23 @@ def run_credential_auth_cycle(
         account_identifier = ""
 
     sign_out_result: SignOutResult | None = None
-    if sign_in_result.session_handle:
-        try:
-            sign_out_result = adapter.sign_out(
-                session_handle=sign_in_result.session_handle
-            )
-        except Exception:
-            sign_out_result = SignOutResult(
-                outcome=SignOutOutcome.UNCONFIRMED,
-                failure_code="signout_unconfirmed",
-            )
+    signin_observed_at = None
+    try:
+        if sign_in_result.outcome == SignInOutcome.CONFIRMED:
+            observed_at = now_utc if now_utc is not None else timezone.now()
+            signin_observed_at = observed_at.astimezone(UTC)
+    finally:
+        # An open session still needs targeted closure if reading the clock fails.
+        if sign_in_result.session_handle:
+            try:
+                sign_out_result = adapter.sign_out(
+                    session_handle=sign_in_result.session_handle
+                )
+            except Exception:
+                sign_out_result = SignOutResult(
+                    outcome=SignOutOutcome.UNCONFIRMED,
+                    failure_code="signout_unconfirmed",
+                )
 
     if sign_out_result is None:
         signout_outcome = MegaVerificationAttempt.SIGNOUT_NOT_ATTEMPTED
@@ -371,6 +389,7 @@ def run_credential_auth_cycle(
                 signout_outcome=signout_outcome,
                 overall_outcome=MegaVerificationAttempt.OUTCOME_SUCCESSFUL,
                 failure_code="",
+                signin_confirmed_at=signin_observed_at,
             )
         if signout_outcome == MegaVerificationAttempt.SIGNOUT_FAILED:
             return AuthCycleResult(
@@ -378,12 +397,14 @@ def run_credential_auth_cycle(
                 signout_outcome=signout_outcome,
                 overall_outcome=MegaVerificationAttempt.OUTCOME_PARTIAL,
                 failure_code="signout_failed",
+                signin_confirmed_at=signin_observed_at,
             )
         return AuthCycleResult(
             signin_outcome=signin_outcome,
             signout_outcome=signout_outcome,
             overall_outcome=MegaVerificationAttempt.OUTCOME_UNCONFIRMED,
             failure_code="signout_unconfirmed",
+            signin_confirmed_at=signin_observed_at,
         )
 
     if sign_in_result.outcome == SignInOutcome.REJECTED:
@@ -486,6 +507,7 @@ def _persist_verification_result(
                 persisted = True
 
                 if not is_stale:
+                    record_confirmed_signin(link, result)
                     if (
                         result.overall_outcome
                         == MegaVerificationAttempt.OUTCOME_SUCCESSFUL

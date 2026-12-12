@@ -10,6 +10,7 @@ from django.db import IntegrityError, transaction
 from django.utils import timezone
 
 from megalogin.accounts.models import Owner
+from megalogin.activity.history import owner_activity_links, retained_attempts
 from megalogin.activity.models import Execution, Schedule
 from megalogin.mega.crypto import (
     CredentialEncryptionConfigError,
@@ -89,8 +90,9 @@ def _latest_attempts_by_link_id(
     links: list[MegaLink],
 ) -> dict[uuid.UUID, MegaVerificationAttempt]:
     latest_attempts = (
-        MegaVerificationAttempt.objects.filter(link_id__in=[link.pk for link in links])
-        .order_by("link_id", "-requested_at", "-id")
+        retained_attempts()
+        .filter(link_id__in=[link.pk for link in links])
+        .order_by("link_id", "-active_work", "-observed_at", "-id")
         .distinct("link_id")
     )
     return {attempt.link_id: attempt for attempt in latest_attempts}
@@ -110,11 +112,12 @@ def list_owner_mega_links_with_latest_verification(
 def list_owner_mega_links_for_dashboard(
     owner: Owner,
 ) -> list[tuple[MegaLink, MegaVerificationAttempt | None, Schedule | None]]:
-    links = list(
-        MegaLink.objects.filter(owner=owner)
-        .select_related("schedule")
-        .order_by("created_at", "id")
-    )
+    return dashboard_rows_for_links(list(owner_activity_links(owner)))
+
+
+def dashboard_rows_for_links(
+    links: list[MegaLink],
+) -> list[tuple[MegaLink, MegaVerificationAttempt | None, Schedule | None]]:
     if not links:
         return []
 
@@ -402,16 +405,17 @@ def remove_mega_link(owner: Owner, *, link_id: uuid.UUID) -> None:
 
         # Strict global lock order: MegaLink -> Schedule -> Execution -> MegaVerificationAttempt
         Schedule.objects.select_for_update().filter(link=link).first()
-        active_executions = list(
-            Execution.objects.select_for_update().filter(
-                link=link,
-                status__in=[
-                    Execution.STATUS_QUEUED,
-                    Execution.STATUS_RUNNING,
-                ],
-            )
+        # Match pruning's lock order even for completed runs. The deletion
+        # cascade otherwise locks notices before their parent executions.
+        statuses = set(
+            Execution.objects.select_for_update()
+            .filter(link=link)
+            .order_by()
+            .values_list("status", flat=True)
         )
-        had_active_execution = bool(active_executions)
+        had_active_execution = bool(
+            statuses & {Execution.STATUS_QUEUED, Execution.STATUS_RUNNING}
+        )
         cancel_queued_executions_for_locked_link(
             link, reason="link_removed", now_utc=now
         )

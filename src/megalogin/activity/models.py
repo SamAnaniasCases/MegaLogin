@@ -7,6 +7,8 @@ from django.db import models
 
 from megalogin.mega.models import MegaLink
 
+MAX_NOTICE_ATTEMPTS = 3
+
 
 class Schedule(models.Model):
     """Monthly simulated run schedule for a single linked MEGA account."""
@@ -283,4 +285,146 @@ class Execution(models.Model):
                 fields=["kind", "due_at"],
                 name="activity_exec_kind_due_idx",
             ),
+        ]
+
+
+class Notice(models.Model):
+    """Durable capture state for one adverse scheduled execution."""
+
+    EVENT_KIND_CHOICES = [
+        (Execution.OUTCOME_MISSED, "Missed"),
+        (Execution.OUTCOME_FAILED, "Failed"),
+        (Execution.OUTCOME_PARTIAL, "Partial"),
+        (Execution.OUTCOME_UNCONFIRMED, "Unconfirmed"),
+    ]
+
+    CHANNEL_SIMULATED = "simulated"
+
+    STATUS_PENDING = "pending"
+    STATUS_SENT = "sent"
+    STATUS_FAILED = "failed"
+    STATUS_UNCONFIRMED = "unconfirmed"
+    STATUS_CHOICES = [
+        (STATUS_PENDING, "Pending capture"),
+        (STATUS_SENT, "Captured in simulation"),
+        (STATUS_FAILED, "Capture failed"),
+        (STATUS_UNCONFIRMED, "Capture unconfirmed"),
+    ]
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    execution = models.ForeignKey(
+        Execution, on_delete=models.CASCADE, related_name="notices", db_index=False
+    )
+    if TYPE_CHECKING:
+        execution_id: uuid.UUID
+    event_kind = models.CharField(max_length=16, choices=EVENT_KIND_CHOICES)
+    channel = models.CharField(
+        max_length=16,
+        choices=[(CHANNEL_SIMULATED, "Simulated")],
+        default=CHANNEL_SIMULATED,
+    )
+    status = models.CharField(
+        max_length=16, choices=STATUS_CHOICES, default=STATUS_PENDING
+    )
+    attempt_count = models.PositiveSmallIntegerField(default=0)
+    claim_token = models.UUIDField(null=True, blank=True)
+    claimed_at = models.DateTimeField(null=True, blank=True)
+    last_attempt_at = models.DateTimeField(null=True, blank=True)
+    next_attempt_at = models.DateTimeField(null=True, blank=True)
+    sent_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["execution", "channel"],
+                name="activity_notice_event_channel_unique",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(channel="simulated"),
+                name="activity_notice_simulated_channel",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(
+                    event_kind__in=["missed", "failed", "partial", "unconfirmed"]
+                ),
+                name="activity_notice_event_kind_valid",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(
+                    status__in=["pending", "sent", "failed", "unconfirmed"]
+                ),
+                name="activity_notice_status_valid",
+            ),
+            models.CheckConstraint(
+                condition=(
+                    models.Q(attempt_count=0, last_attempt_at__isnull=True)
+                    | models.Q(
+                        attempt_count__range=(1, MAX_NOTICE_ATTEMPTS),
+                        last_attempt_at__isnull=False,
+                    )
+                ),
+                name="activity_notice_attempt_count_and_date",
+            ),
+            models.CheckConstraint(
+                condition=(
+                    models.Q(claim_token__isnull=True, claimed_at__isnull=True)
+                    | models.Q(
+                        status="pending",
+                        attempt_count__gt=0,
+                        claim_token__isnull=False,
+                        claimed_at__isnull=False,
+                    )
+                ),
+                name="activity_notice_claim_shape",
+            ),
+            models.CheckConstraint(
+                condition=(
+                    models.Q(
+                        status="pending", attempt_count=0, next_attempt_at__isnull=False
+                    )
+                    | models.Q(
+                        status="pending",
+                        claim_token__isnull=False,
+                        next_attempt_at__isnull=True,
+                    )
+                    | models.Q(
+                        status="failed",
+                        attempt_count__range=(1, MAX_NOTICE_ATTEMPTS - 1),
+                        next_attempt_at__isnull=False,
+                    )
+                    | models.Q(
+                        status="failed",
+                        attempt_count=MAX_NOTICE_ATTEMPTS,
+                        next_attempt_at__isnull=True,
+                    )
+                    | models.Q(
+                        status__in=["sent", "unconfirmed"],
+                        attempt_count__gt=0,
+                        next_attempt_at__isnull=True,
+                    )
+                ),
+                name="activity_notice_due_state",
+            ),
+            models.CheckConstraint(
+                condition=(
+                    models.Q(status="sent", sent_at__isnull=False)
+                    | (~models.Q(status="sent") & models.Q(sent_at__isnull=True))
+                ),
+                name="activity_notice_capture_date",
+            ),
+        ]
+        indexes = [
+            models.Index(
+                fields=["next_attempt_at", "id"],
+                condition=models.Q(next_attempt_at__isnull=False),
+                name="activity_notice_due_idx",
+            ),
+            models.Index(
+                fields=["claimed_at", "id"],
+                condition=models.Q(claimed_at__isnull=False),
+                name="activity_notice_claim_idx",
+            ),
+            models.Index(fields=["created_at"], name="activity_notice_created_idx"),
         ]

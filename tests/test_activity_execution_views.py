@@ -43,6 +43,15 @@ from megalogin.mega.worker_service import process_queued_verifications
 
 User = get_user_model()
 
+
+@pytest.fixture(autouse=True)
+def _april_history_clock(monkeypatch):
+    monkeypatch.setattr(
+        "megalogin.activity.history.read_now",
+        lambda: datetime(2026, 4, 30, tzinfo=dt_timezone.utc),
+    )
+
+
 OWNER_USERNAME = "owner-exec-views"
 OWNER_PASSWORD = "Canary-Owner-Exec-Pass-2026!"
 OTHER_PASSWORD = "Other-Exec-User-Pass-4321!"

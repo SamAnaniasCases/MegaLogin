@@ -1,4 +1,4 @@
-{% load static %}
+{% load static tz %}
 <!doctype html>
 <html lang="en">
 <head>
@@ -37,7 +37,10 @@
       </div>
     {% endif %}
     <p>Live automation is disabled. For now, sign in to MEGA manually.</p>
+    <p class="small text-body-secondary">MegaLogin shows only what it observed in simulated mode (MEGA_MODE=simulated). Live MEGA remains disabled in Phase 5. These records do not prove MEGA inactivity credit or file retention.</p>
+    <p class="small">Keep a separate sign-in reminder. Local notice capture does not confirm receipt or resolve a scheduled issue.</p>
     <div class="d-flex flex-wrap align-items-center gap-2 mt-4">
+      <a class="btn btn-outline-primary" href="{% url 'activity_history' %}">All activity</a>
       <a class="btn btn-outline-secondary" href="{% url 'password_change' %}">Change password</a>
       <form method="post" action="{% url 'logout' %}" class="m-0">
         {% csrf_token %}
@@ -57,36 +60,12 @@
             {% with link=entry.link %}
               <article class="card">
                 <div class="card-body">
-                  <h3 class="h5 card-title mb-2">{{ link.display_identifier }}</h3>
+                  <div class="d-flex flex-wrap justify-content-between align-items-baseline gap-2 mb-3">
+                    <h3 class="h5 card-title text-break mb-0">{{ link.display_identifier }}</h3>
+                    <a href="{% url 'activity_history' %}?link={{ link.pk }}">View activity</a>
+                  </div>
                   <dl class="row mb-3">
-                    <dt class="col-sm-4">Eligibility</dt>
-                    <dd class="col-sm-8">Eligible personal account (owner-confirmed)</dd>
-                    <dt class="col-sm-4">Verification</dt>
-                    <dd class="col-sm-8">
-                      {{ link.get_verification_state_display }}
-                      {% if link.verification_state == "verified" and link.verified_at %}
-                        <div class="form-text mt-1">
-                          Confirmed {{ link.verified_at|date:"Y-m-d H:i T" }} (credential version {{ link.verified_credential_version }})
-                        </div>
-                      {% endif %}
-                    </dd>
-                    <dt class="col-sm-4">Automation</dt>
-                    <dd class="col-sm-8">
-                      {{ link.get_automation_state_display }}
-                      <div class="form-text mt-1">{{ entry.automation_guidance_message }}</div>
-                    </dd>
-                    <dt class="col-sm-4">Credentials</dt>
-                    <dd class="col-sm-8">
-                      Credential version {{ link.current_credential_version }}
-                      (updated {{ link.credentials_updated_at|date:"Y-m-d H:i T" }})
-                    </dd>
-                    <dt class="col-sm-4">Monthly schedule</dt>
-                    <dd class="col-sm-8">
-                      <div>{{ entry.schedule_summary_label }}</div>
-                      <div class="form-text mt-1">{{ entry.schedule_detail_text }}</div>
-                    </dd>
-                    <dt class="col-sm-4">Last successful scheduled run</dt>
-                    <dd class="col-sm-8">{{ entry.last_successful_run_text }}</dd>
+                    {% include "activity/_status.html" %}
                     {% if entry.latest_execution %}
                       <dt class="col-sm-4">Latest scheduled run</dt>
                       <dd class="col-sm-8">
@@ -96,7 +75,7 @@
                             <span class="badge text-bg-{% if entry.exec_alert_level == 'danger' %}danger{% elif entry.exec_alert_level == 'warning' %}warning{% elif entry.exec_alert_level == 'success' %}success{% else %}secondary{% endif %}">{{ entry.exec_outcome_label }}</span>
                           {% endif %}
                           {% if entry.exec_timestamp_text %}
-                            <span class="text-body-secondary">({{ entry.exec_timestamp_text }})</span>
+                            <span class="text-body-secondary">(<time datetime="{{ entry.latest_execution.observed_at|utc|date:'c' }}">{{ entry.exec_timestamp_text }}</time>)</span>
                           {% endif %}
                         </div>
                         <div class="small text-body-secondary mt-1">
@@ -105,6 +84,9 @@
                         <div class="small text-body-secondary mt-1">
                           Sign-in: {{ entry.exec_signin_label }} · Sign-out: {{ entry.exec_signout_label }}
                         </div>
+                        {% if entry.exec_notice_label %}
+                          <div class="mt-1">Notice: <strong>{{ entry.exec_notice_label }}</strong></div>
+                        {% endif %}
                         {% if entry.exec_stale_notice %}
                           <div class="alert alert-secondary py-2 px-3 mt-2 mb-0" role="status">
                             {{ entry.exec_stale_notice }}
@@ -136,7 +118,7 @@
                             <span class="badge text-bg-{% if entry.manual_alert_level == 'danger' %}danger{% elif entry.manual_alert_level == 'warning' %}warning{% elif entry.manual_alert_level == 'success' %}success{% else %}secondary{% endif %}">{{ entry.manual_outcome_label }}</span>
                           {% endif %}
                           {% if entry.manual_timestamp_text %}
-                            <span class="text-body-secondary">({{ entry.manual_timestamp_text }})</span>
+                            <span class="text-body-secondary">(<time datetime="{{ entry.latest_manual_test.observed_at|utc|date:'c' }}">{{ entry.manual_timestamp_text }}</time>)</span>
                           {% endif %}
                         </div>
                         <div class="small text-body-secondary mt-1">
@@ -172,8 +154,11 @@
                       <dd class="col-sm-8">
                         <div>
                           <strong>{{ entry.status_label }}</strong>
+                          {% if entry.verification_badge and entry.verification_badge != entry.status_label %}
+                            <span class="badge text-bg-{{ entry.alert_level }}">{{ entry.verification_badge }}</span>
+                          {% endif %}
                           {% if entry.attempt_timestamp %}
-                            <span class="text-body-secondary">({{ entry.attempt_timestamp|date:"Y-m-d H:i T" }})</span>
+                            <span class="text-body-secondary">(<time datetime="{{ entry.attempt_timestamp|utc|date:'c' }}">{{ entry.attempt_timestamp|utc|date:"Y-m-d H:i T" }}</time>)</span>
                           {% endif %}
                         </div>
                         <div class="small text-body-secondary mt-1">

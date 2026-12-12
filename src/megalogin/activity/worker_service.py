@@ -19,6 +19,7 @@ from megalogin.activity.calendar import (
     is_scheduled_day_elapsed,
 )
 from megalogin.activity.models import Execution, Schedule
+from megalogin.activity.notices import enqueue_scheduled_notice
 from megalogin.activity.services import suspend_schedule_for_locked_link
 from megalogin.mega.crypto import validate_private_key_config
 from megalogin.mega.models import MegaCredential, MegaLink, MegaVerificationAttempt
@@ -27,7 +28,11 @@ from megalogin.mega.provider import (
     MegaProviderAdapter,
     get_mega_provider_adapter,
 )
-from megalogin.mega.worker_service import AuthCycleResult, run_credential_auth_cycle
+from megalogin.mega.worker_service import (
+    AuthCycleResult,
+    record_confirmed_signin,
+    run_credential_auth_cycle,
+)
 
 logger = logging.getLogger("megalogin.activity.security")
 
@@ -245,7 +250,7 @@ def reconcile_stale_executions(
     for cand_exec_id, cand_link_id in candidates:
         reconciled_info: tuple[int, uuid.UUID, uuid.UUID, str, int, str] | None = None
         with transaction.atomic():
-            # Strict global lock ordering: MegaLink -> Schedule -> Execution.
+            # Lock MegaLink -> Schedule -> Execution before enqueueing a Notice.
             link = (
                 MegaLink.objects.select_for_update(skip_locked=True)
                 .filter(pk=cand_link_id)
@@ -304,6 +309,7 @@ def reconcile_stale_executions(
                     link.save(update_fields=["automation_state", "updated_at"])
 
                 suspend_schedule_for_locked_link(link, reason="worker_interrupted")
+            enqueue_scheduled_notice(execution)
             reconciled_info = (
                 link.owner_id,
                 link.pk,
@@ -367,9 +373,9 @@ def reconcile_overdue_schedules(
     total_missed = 0
 
     for cand_schedule_id, cand_link_id in candidates:
-        missed_events: list[tuple[int, uuid.UUID, uuid.UUID, int, str, int]] = []
+        missed_events: list[Execution] = []
         with transaction.atomic():
-            # Strict global lock ordering: MegaLink -> Schedule -> Execution.
+            # Create all executions before enqueueing their Notices.
             link = (
                 MegaLink.objects.select_for_update(skip_locked=True)
                 .filter(pk=cand_link_id)
@@ -431,37 +437,24 @@ def reconcile_overdue_schedules(
                         failure_code="scheduled_day_elapsed",
                         finished_at=effective_now,
                     )
-                    missed_events.append(
-                        (
-                            link.owner_id,
-                            link.pk,
-                            missed_exec.pk,
-                            missed_exec.credential_version,
-                            period,
-                            revision,
-                        )
-                    )
+                    missed_events.append(missed_exec)
 
                 _advance_schedule_to_following_month(schedule, after_period=period)
 
-        for (
-            owner_id,
-            rec_link_id,
-            exec_id,
-            cred_version,
-            period,
-            revision,
-        ) in missed_events:
+            for event in missed_events:
+                enqueue_scheduled_notice(event)
+
+        for event in missed_events:
             logger.warning(
                 "event=mega_scheduled_run_missed owner_id=%s link_id=%s execution_id=%s "
                 "credential_version=%s effective_local_period=%s schedule_revision=%s "
                 "failure_code=%s",
-                owner_id,
-                rec_link_id,
-                exec_id,
-                cred_version,
-                period,
-                revision,
+                link.owner_id,
+                cand_link_id,
+                event.pk,
+                event.credential_version,
+                event.effective_local_period,
+                event.schedule_revision,
                 "scheduled_day_elapsed",
             )
         total_missed += len(missed_events)
@@ -751,7 +744,7 @@ def _persist_scheduled_result(
     is_stale = False
 
     with transaction.atomic():
-        # Strict global lock ordering: MegaLink -> Schedule -> Execution.
+        # Lock MegaLink -> Schedule -> Execution before enqueueing a Notice.
         link = MegaLink.objects.select_for_update().filter(pk=claimed.link_id).first()
         if link is None:
             link_removed = True
@@ -780,6 +773,7 @@ def _persist_scheduled_result(
                 persisted = True
 
                 if not is_stale:
+                    record_confirmed_signin(link, result)
                     _apply_scheduled_outcome_transitions(
                         link=link,
                         schedule=schedule,
@@ -787,6 +781,7 @@ def _persist_scheduled_result(
                         result=result,
                         persist_now=persist_now,
                     )
+                enqueue_scheduled_notice(execution)
 
     if link_removed:
         log_fn = (
@@ -934,6 +929,7 @@ def process_scheduled_mega_runs(
             expected_account_identifier=claimed.normalized_identifier,
             adapter=resolved_adapter,
             pre_signin_check=_make_pre_signin_check(claimed),
+            now_utc=effective_now if now_utc is not None else None,
         )
         persist_now = effective_now if now_utc is not None else timezone.now()
         outcome_record = _persist_scheduled_result(
@@ -1272,6 +1268,7 @@ def _persist_manual_test_result(
                 persisted = True
 
                 if not is_stale:
+                    record_confirmed_signin(link, result)
                     _apply_manual_test_outcome_transitions(
                         link=link,
                         schedule=schedule,
@@ -1415,6 +1412,7 @@ def process_manual_mega_tests(
             expected_account_identifier=claimed.normalized_identifier,
             adapter=resolved_adapter,
             pre_signin_check=_make_manual_pre_signin_check(claimed),
+            now_utc=effective_now if now_utc is not None else None,
         )
         persist_now = effective_now if now_utc is not None else timezone.now()
         outcome_record = _persist_manual_test_result(

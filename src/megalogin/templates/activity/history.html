@@ -1,0 +1,104 @@
+{% load static tz %}
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Activity history · MegaLogin</title>
+  <link rel="stylesheet" href="{% static 'vendor/bootstrap/bootstrap.min.css' %}">
+</head>
+<body>
+  <main class="container py-4" style="max-width: 48rem;">
+    <nav class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3" aria-label="Account">
+      <a href="{% url 'dashboard' %}">Dashboard</a>
+      <form method="post" action="{% url 'logout' %}">
+        {% csrf_token %}
+        <button type="submit" class="btn btn-outline-danger btn-sm">Sign out</button>
+      </form>
+    </nav>
+    <h1>Activity history</h1>
+    <p class="small text-body-secondary">MegaLogin shows only what it observed in simulated mode (MEGA_MODE=simulated). Live MEGA remains disabled in Phase 5. These records do not prove MEGA inactivity credit or file retention.</p>
+    <p class="small mb-5">Local notice capture does not confirm receipt or resolve a scheduled issue. Keep a separate reminder to <a href="https://mega.nz/login" rel="noopener noreferrer" target="_blank">sign in directly through MEGA</a>.</p>
+    {% if page.links %}
+      <form method="get" action="{% url 'activity_history' %}" class="row g-3 py-3 border-top border-bottom" aria-label="Filter activity">
+        <div class="col-sm-7">
+          <label class="form-label" for="link">Account</label>
+          <select class="form-select" name="link" id="link">
+            <option value="">All accounts</option>
+            {% for link in page.links %}
+              <option value="{{ link.pk }}"{% if link.pk == selected_link %} selected{% endif %}>{{ link.display_identifier }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="col-sm-5">
+          <label class="form-label" for="kind">Activity type</label>
+          <select class="form-select" name="kind" id="kind">
+            <option value="">All types</option>
+            <option value="verification"{% if kind == "verification" %} selected{% endif %}>Verification</option>
+            <option value="manual_test"{% if kind == "manual_test" %} selected{% endif %}>Manual test</option>
+            <option value="scheduled"{% if kind == "scheduled" %} selected{% endif %}>Scheduled run</option>
+          </select>
+        </div>
+        <div class="col-12 d-flex flex-wrap align-items-center gap-3">
+          <div class="form-check me-auto mb-0">
+            <input class="form-check-input" type="checkbox" name="attention" id="attention" value="1"{% if attention %} checked{% endif %}>
+            <label class="form-check-label" for="attention">Scheduled issues only</label>
+          </div>
+          <button class="btn btn-primary" type="submit">Apply filters</button>
+          <a href="{% url 'activity_history' %}">Clear filters</a>
+        </div>
+      </form>
+      <section id="activity-events" aria-labelledby="events-heading" class="mt-4">
+        <div class="d-flex flex-wrap justify-content-between align-items-baseline gap-2">
+          <h2 id="events-heading" class="h4">Last 12 months</h2>
+          <a href="#current-status">Current status</a>
+        </div>
+        {% for event in page.entries %}
+          <article class="py-3 border-bottom">
+            <div class="d-flex flex-wrap justify-content-between align-items-baseline gap-2">
+              <h3 class="h5 mb-0">
+                {{ event.outcome.kind }}
+                <span class="badge text-bg-{% if event.badge == 'Successful' %}success{% elif event.badge == 'Failed' %}danger{% elif event.badge == 'Partial' or event.badge == 'Missed' or event.badge == 'Unconfirmed' %}warning{% else %}secondary{% endif %}">{{ event.badge }}</span>
+              </h3>
+              <time datetime="{{ event.observed_at|utc|date:'c' }}">{{ event.observed_at|utc|date:"Y-m-d H:i T" }}</time>
+            </div>
+            <div class="text-break mt-1">{{ event.display_identifier }}</div>
+            {% if event.due_at %}
+              <div class="small text-body-secondary">Period {{ event.effective_local_period }} · Planned for <time datetime="{{ event.due_at|utc|date:'c' }}">{{ event.due_at|utc|date:"Y-m-d H:i T" }}</time></div>
+            {% endif %}
+            <div class="mt-2">Sign-in: {{ event.outcome.signin }} · Sign-out: {{ event.outcome.signout }}</div>
+            {% if event.notice_label %}<div>Notice: <strong>{{ event.notice_label }}</strong></div>{% endif %}
+            {% if event.outcome.reason or event.outcome.closure_warning %}
+              <div class="mt-2{% if event.outcome.closure_warning %} alert alert-warning py-2 mb-0{% endif %}" role="status">
+                {{ event.outcome.reason }}
+                {% if event.outcome.closure_warning %}
+                  <strong>{{ event.outcome.closure_warning }}</strong>
+                  {% if event.outcome.overall != "Partial" %}Review your active sessions directly in MEGA.{% endif %}
+                {% endif %}
+                {{ event.outcome.action }}
+              </div>
+            {% endif %}
+          </article>
+        {% empty %}
+          {% if filtered %}<p role="status">No activity matches these filters.</p>{% endif %}
+        {% endfor %}
+        {% if page.next_cursor %}
+          <a class="btn btn-outline-primary mt-3" rel="next" href="{% url 'activity_history' %}{% querystring cursor=page.next_cursor %}">Next page</a>
+        {% endif %}
+      </section>
+      <section class="mt-5" id="current-status" aria-labelledby="status-heading" tabindex="-1">
+        <h2 id="status-heading" class="h4">Current status</h2>
+        {% for entry in current_entries %}
+          <h3 class="h5 text-break mt-4">{{ entry.link.display_identifier }}</h3>
+          <dl class="row mb-3">
+            {% include "activity/_status.html" with link=entry.link history=True %}
+          </dl>
+        {% endfor %}
+      </section>
+    {% else %}
+      <p>No MEGA accounts linked yet.</p>
+      <a class="btn btn-primary" href="{% url 'mega_link_create' %}">Link MEGA account</a>
+    {% endif %}
+  </main>
+</body>
+</html>
