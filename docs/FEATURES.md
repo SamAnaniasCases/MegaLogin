@@ -39,6 +39,8 @@ Treat policy eligibility, credential verification, automation state, and run out
 
 ## F-03 · MEGA account verification
 
+**Hosted design, 14 December 2026 · pending implementation.** Verification requests still queued 15 minutes after submission expire without attempting either stage. Show the expiry and allow a new owner request. Preserve existing verification evidence and any running claim. See [manual work deadlines](superpowers/specs/2026-12-14-hosting-architecture-design.md#owner-decision-on-manual-work).
+
 - **Purpose and description.** Check that MEGA accepts the current credentials for the intended account before the owner can enable automation.
 - **Owner interactions.** Start verification or reverification and review the result and any action required.
 - **Expected behavior and business rules.** Confirm authentication for the intended account through a MEGA-permitted method. Immediately close the verification session and confirm closure. Mark the link verified only when both steps are confirmed. Keep the authentication result visible separately. Never access stored files as part of verification.
@@ -62,6 +64,8 @@ Treat policy eligibility, credential verification, automation state, and run out
 - **Priority.** Core, pending MEGA validation.
 
 ## F-05 · Manual sign-in and sign-out test
+
+**Hosted design, 14 December 2026 · pending implementation.** A queued manual test has the [same 15-minute deadline](superpowers/specs/2026-12-14-hosting-architecture-design.md#owner-decision-on-manual-work). Show when it expired, let the owner retry, and release it from blocking scheduled work. Expiry leaves the monthly date, history of scheduled attempts and running requests intact.
 
 - **Purpose and description.** Let the owner check the workflow without waiting for the scheduled date.
 - **Owner interactions.** Select **Test now** and review the separate sign-in and sign-out outcomes, including any action required.
@@ -129,7 +133,9 @@ An independent monitor should email the owner if the monthly batch or its backup
 
 A failed export never displaces a verified copy. The 60-day limit still applies to automatic and manual backups. Three consecutive monthly snapshots can span 62 days. The monthly exception protects that recovery history through a missed month. Backup retention is separate from the activity history shown in the app.
 
-**Local safeguards and recovery requirements.** Show the trigger, request time, state and last verified backup time. Distinguish pending, completed and failed backups. A backup failure keeps the previous good copy and account outcomes intact. Retry only the backup. An interrupted batch stays incomplete until reconciled. A manual or change-triggered copy cannot stand in for the final monthly copy. Keep expired and removed account access disabled on restore.
+**Recovery scope, 14 December 2026.** The owner deferred application recovery work for this milestone. Keep all three encrypted backup categories and their independent retention. [Loss of application state](superpowers/specs/2026-12-14-hosting-architecture-design.md#scope-of-the-recovery-decision) can include verification, activity history and records that prevent duplicate runs. A stored copy has no tested restore guarantee.
+
+**Local safeguards.** Show the trigger, request time, state and last verified backup time. Distinguish pending, completed and failed backups. A backup failure keeps the previous good copy and account outcomes intact. Retry only the backup. An interrupted batch stays incomplete until reconciled. A manual or change-triggered copy cannot stand in for the final monthly copy. Keep expired and removed account access disabled on restore.
 
 ## Proposed features
 
