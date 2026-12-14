@@ -38,7 +38,7 @@ from megalogin.mega.worker_service import process_queued_verifications
 
 pytestmark = pytest.mark.django_db(transaction=True)
 START = datetime(2026, 4, 1, tzinfo=UTC)
-DUE = datetime(2026, 4, 15, 9, tzinfo=UTC)
+DUE = datetime(2026, 4, 22, 17, tzinfo=UTC)
 
 
 @pytest.fixture
@@ -180,7 +180,7 @@ def test_notice_kind_is_independent_of_rendered_label(owner_key, monkeypatch):
 def test_atomic_attention_for_concurrent_overdue_ticks(owner_key):
     owner, key = owner_key
     link, schedule = _scheduled_link(owner, key)
-    now = datetime(2026, 6, 16, tzinfo=UTC)
+    now = datetime(2026, 6, 24, tzinfo=UTC)
     barrier = Barrier(2)
     adapter = _CountingAdapter()
 

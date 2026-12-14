@@ -109,15 +109,13 @@ def owner_browser(live_server, settings, monkeypatch):
             expect(page).to_have_url(f"{origin}/dashboard/?mega=verification_queued")
         worker("run_mega_verification", "--scenario=confirmed", processed=2)
         page.reload()
-        # Keep the first due time beyond the real-clock manual command, even near 09:00 UTC.
-        preferred_day = 5 if datetime.now(UTC).day == 1 else 1
         for card in (cards[A], cards[B]):
             expect(_dd_for(card, "Verification")).to_contain_text("Verified")
             expect(_dd_for(card, "Activity")).to_have_text(
                 "No manual test or scheduled run yet."
             )
             _configure_and_enable_schedule(
-                page, origin, card, preferred_day=preferred_day, time_zone="UTC"
+                page, origin, card, preferred_day=23, time_zone="Asia/Manila"
             )
             expect(_dd_for(card, "Automation")).to_contain_text("Scheduled")
 

@@ -68,6 +68,12 @@ def check_credential_encryption_config(
             )
 
         _check_mega_mode(errors)
+    elif process_role in {"backup", "cleanup", "migration"}:
+        _check_mega_mode(errors)
+        if os.getenv("CREDENTIAL_PRIVATE_KEY") or os.getenv("BACKUP_PRIVATE_KEY"):
+            errors.append(
+                Error("Unexpected private material.", id="megalogin.mega.E007")
+            )
     elif process_role == "worker":
         _check_mega_mode(errors)
 

@@ -27,7 +27,7 @@ from megalogin.mega.services import create_mega_link, request_mega_link_verifica
 from megalogin.mega.worker_service import process_queued_verifications
 
 pytestmark = pytest.mark.django_db(transaction=True)
-DUE = datetime(2026, 4, 15, 9, tzinfo=UTC)
+DUE = datetime(2026, 4, 22, 17, tzinfo=UTC)
 NOW = DUE + timedelta(days=1)
 COMMAND = "deliver_owner_notices"
 
@@ -201,7 +201,7 @@ def test_manual_reconciliation_waits_for_standalone_pass(link, monkeypatch):
     assert Notice.objects.get().status == "pending"
     assert _command(COMMAND, "--scenario=rejected")["failed"] == 1
     assert (
-        _command(COMMAND, "--scenario=uncertain", "--now=2026-04-16T17:05:00+08:00")[
+        _command(COMMAND, "--scenario=uncertain", "--now=2026-04-24T01:05:00+08:00")[
             "unconfirmed"
         ]
         == 1

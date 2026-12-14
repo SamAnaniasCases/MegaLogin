@@ -79,11 +79,11 @@ def _confirmed_dates(link):
 def test_confirmed_dates_diverge(monkeypatch, owner_key, scenario):
     owner, key = owner_key
     t1 = datetime(2026, 1, 1, tzinfo=UTC)
-    t2 = datetime(2026, 1, 15, 9, tzinfo=UTC)
-    t3 = datetime(2026, 1, 16, tzinfo=UTC)
-    t4 = datetime(2026, 2, 15, 9, tzinfo=UTC)
+    t2 = datetime(2026, 1, 22, 17, tzinfo=UTC)
+    t3 = datetime(2026, 1, 24, tzinfo=UTC)
+    t4 = datetime(2026, 2, 22, 17, tzinfo=UTC)
     t5 = t4 + timedelta(seconds=30)
-    t6 = datetime(2026, 3, 16, 9, tzinfo=UTC)
+    t6 = datetime(2026, 3, 24, 9, tzinfo=UTC)
     link = _link(owner)
 
     with monkeypatch.context() as clock:

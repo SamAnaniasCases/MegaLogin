@@ -3,6 +3,7 @@ FROM python:3.13-alpine
 # Dependencies come from uv. The runtime needs neither pip nor its bootstrap wheel.
 RUN apk upgrade --no-cache && python -m pip uninstall --yes pip && rm -r /usr/local/lib/python3.13/ensurepip
 WORKDIR /app
+ENV PYTHONPATH=/app/src
 ENV PATH="/app/.venv/bin:$PATH"
 COPY pyproject.toml uv.lock ./
 RUN --mount=from=uv,source=/uv,target=/usr/local/bin/uv uv sync --locked --no-dev --no-cache

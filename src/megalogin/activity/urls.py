@@ -3,6 +3,9 @@ from django.urls import path
 from . import views
 
 urlpatterns = [
+    path("backups/", views.backups, name="backups"),
+    path("backups/now/", views.back_up_now, name="back_up_now"),
+    path("schedule/transition/", views.calendar_transition, name="calendar_transition"),
     path("activity/", views.activity_history_view, name="activity_history"),
     path(
         "mega/links/<uuid:link_id>/schedule/",

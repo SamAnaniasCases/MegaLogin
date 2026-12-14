@@ -9,10 +9,13 @@ from datetime import timezone as dt_timezone
 from typing import TypedDict
 
 from django.conf import settings
-from django.db import transaction
+from django.db import connection, transaction
 from django.utils import timezone
 
 from megalogin.activity.calendar import (
+    DEFAULT_SCHEDULE_LOCAL_TIME,
+    LEGACY_LOCAL_TIME,
+    SHARED_ZONE,
     InvalidScheduleInputError,
     calculate_following_month_run,
     is_due_within_planned_local_day,
@@ -33,6 +36,10 @@ from megalogin.mega.worker_service import (
     record_confirmed_signin,
     run_credential_auth_cycle,
 )
+
+from . import batches
+from .backup_requests import changed
+from .locks import advisory_turn
 
 logger = logging.getLogger("megalogin.activity.security")
 
@@ -206,6 +213,9 @@ def _advance_schedule_to_following_month(
         preferred_day=schedule.preferred_day,
         time_zone=schedule.time_zone,
         after_local_period=after_period,
+        local_time=DEFAULT_SCHEDULE_LOCAL_TIME
+        if schedule.calendar_id
+        else LEGACY_LOCAL_TIME,
     )
     schedule.last_attempted_local_period = after_period
     schedule.effective_local_period = next_slot.effective_local_period
@@ -310,6 +320,8 @@ def reconcile_stale_executions(
 
                 suspend_schedule_for_locked_link(link, reason="worker_interrupted")
             enqueue_scheduled_notice(execution)
+            if execution.kind == Execution.KIND_MANUAL_TEST:
+                changed()
             reconciled_info = (
                 link.owner_id,
                 link.pk,
@@ -354,12 +366,14 @@ def reconcile_stale_executions(
 
 def reconcile_overdue_schedules(
     *,
+    legacy: bool = False,
     now_utc: datetime | None = None,
     link_id: uuid.UUID | None = None,
 ) -> int:
     """Record missed executions for elapsed scheduled local days and advance to next month."""
     effective_now = _resolve_now_utc(now_utc)
     candidate_qs = Schedule.objects.filter(
+        calendar__isnull=legacy,
         is_enabled=True,
         next_due_at__lte=effective_now,
         link__automation_state=MegaLink.AUTOMATION_SCHEDULED,
@@ -466,17 +480,24 @@ def _claim_next_due_schedule(
     *,
     effective_now: datetime,
     link_id: uuid.UUID | None,
+    batch: batches.MonthlyBatch | None = None,
 ) -> _ClaimedScheduledRun | None:
     skipped_schedule_ids: set[uuid.UUID] = set()
 
     while True:
         candidate_qs = Schedule.objects.filter(
+            calendar__isnull=False,
             is_enabled=True,
             next_due_at__lte=effective_now,
             link__automation_state=MegaLink.AUTOMATION_SCHEDULED,
         )
         if link_id is not None:
             candidate_qs = candidate_qs.filter(link_id=link_id)
+        if batch is not None:
+            candidate_qs = candidate_qs.filter(
+                effective_local_period=batch.period,
+                link_id__in=batch.items.filter(disposition="").values("link_id"),
+            )
         if skipped_schedule_ids:
             candidate_qs = candidate_qs.exclude(pk__in=skipped_schedule_ids)
 
@@ -622,6 +643,12 @@ def _revalidate_before_signin(claimed: _ClaimedScheduledRun) -> str | None:
         or link.automation_state != MegaLink.AUTOMATION_IN_PROGRESS
     ):
         return "schedule_disabled"
+    if (
+        schedule.schedule_revision != claimed.schedule_revision
+        or not schedule.calendar_id
+        or schedule.next_due_at != claimed.due_at
+    ):
+        return "schedule_changed"
     return None
 
 
@@ -875,9 +902,19 @@ def _persist_scheduled_result(
 
 def _make_pre_signin_check(
     claimed: _ClaimedScheduledRun,
+    fixed: datetime | None,
 ) -> Callable[[], str | None]:
     def _check() -> str | None:
-        return _revalidate_before_signin(claimed)
+        reason = _revalidate_before_signin(claimed)
+        if reason:
+            return reason
+        if not is_due_within_planned_local_day(
+            due_at_utc=claimed.due_at,
+            time_zone=SHARED_ZONE,
+            now_utc=_resolve_now_utc(fixed),
+        ):
+            return "scheduled_day_elapsed"
+        return None
 
     return _check
 
@@ -894,6 +931,27 @@ def process_scheduled_mega_runs(
     _ensure_simulated_scheduling_worker_only()
     validate_private_key_config(private_key_b64)
     _validate_max_age_seconds(reconcile_stale_seconds, name="reconcile_stale_seconds")
+    with advisory_turn(batches.SCHEDULED_LOCK) as acquired:
+        if not acquired:
+            return {
+                "reconciled_stale": 0,
+                "missed": 0,
+                "processed": 0,
+                "cancelled": 0,
+                "outcomes": [],
+            }
+        return _run_serial_pass(
+            private_key_b64, adapter, link_id, now_utc, reconcile_stale_seconds
+        )
+
+
+def _run_serial_pass(
+    private_key_b64: str,
+    adapter: MegaProviderAdapter | None,
+    link_id: uuid.UUID | None,
+    now_utc: datetime | None,
+    reconcile_stale_seconds: int,
+) -> ScheduledWorkerSummary:
     effective_now = _resolve_now_utc(now_utc)
     resolved_adapter = get_mega_provider_adapter() if adapter is None else adapter
 
@@ -911,9 +969,24 @@ def process_scheduled_mega_runs(
     processed = 0
     cancelled = 0
 
-    while True:
+    batch = batches.start_batch(effective_now, link_id)
+    session = connection.connection
+    while batch is not None and not batch.completed_at:
+        if connection.connection is not session:
+            raise RuntimeError("Worker lost its database session.")
+        if Execution.objects.filter(
+            kind=Execution.KIND_SCHEDULED, status=Execution.STATUS_RUNNING
+        ).exists():
+            break
+        claim_time = _resolve_now_utc(now_utc)
+        if is_scheduled_day_elapsed(
+            due_at_utc=effective_now, time_zone=SHARED_ZONE, now_utc=claim_time
+        ):
+            missed += reconcile_overdue_schedules(now_utc=claim_time, link_id=link_id)
+            break
         claimed = _claim_next_due_schedule(
-            effective_now=effective_now,
+            effective_now=claim_time,
+            batch=batch,
             link_id=link_id,
         )
         if claimed is None:
@@ -928,22 +1001,34 @@ def process_scheduled_mega_runs(
             expected_key_version=claimed.key_version,
             expected_account_identifier=claimed.normalized_identifier,
             adapter=resolved_adapter,
-            pre_signin_check=_make_pre_signin_check(claimed),
+            pre_signin_check=_make_pre_signin_check(claimed, now_utc),
             now_utc=effective_now if now_utc is not None else None,
         )
         persist_now = effective_now if now_utc is not None else timezone.now()
+        if result.cancelled and result.failure_code == "scheduled_day_elapsed":
+            result = AuthCycleResult(
+                signin_outcome=Execution.SIGNIN_NOT_ATTEMPTED,
+                signout_outcome=Execution.SIGNOUT_NOT_ATTEMPTED,
+                overall_outcome=Execution.OUTCOME_MISSED,
+                failure_code="scheduled_day_elapsed",
+            )
         outcome_record = _persist_scheduled_result(
             claimed,
             result,
             persist_now=persist_now,
         )
         if outcome_record is not None:
+            if result.overall_outcome == Execution.OUTCOME_MISSED:
+                missed += 1
+                continue
             outcomes.append(outcome_record)
             if result.cancelled:
                 cancelled += 1
             else:
                 processed += 1
 
+    if link_id is None:
+        batches.finish_batches(_resolve_now_utc(now_utc))
     return {
         "reconciled_stale": reconciled_stale,
         "missed": missed,
@@ -1274,6 +1359,7 @@ def _persist_manual_test_result(
                         schedule=schedule,
                         result=result,
                     )
+                changed()
 
     if link_removed:
         log_fn = (

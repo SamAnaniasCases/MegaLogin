@@ -186,8 +186,8 @@ def _configure_and_enable_schedule(
     page.wait_for_url(
         re.compile(rf"^{re.escape(origin)}/mega/links/[0-9a-f-]+/schedule/$")
     )
-    page.get_by_label("Preferred day of month (1-31)").fill(str(preferred_day))
-    page.get_by_label("Time zone (IANA)").select_option(time_zone)
+    expect(page.get_by_label("Preferred day of month (1-31)")).to_have_count(0)
+    expect(page.get_by_label("Time zone (IANA)")).to_have_count(0)
     page.get_by_role("button", name="Preview schedule").click()
     expect(page.locator("#schedule-preview")).to_be_visible()
     page.get_by_label("Enable simulated monthly schedule now").check()
@@ -294,7 +294,7 @@ def test_owner_scheduled_execution_journey_in_chromium(live_server, settings):
             origin,
             alpha_card,
             preferred_day=15,
-            time_zone="America/New_York",
+            time_zone="Asia/Manila",
         )
         beta_card = page.locator("article.card", has_text=BETA_MEGA_EMAIL)
         _configure_and_enable_schedule(
@@ -302,7 +302,7 @@ def test_owner_scheduled_execution_journey_in_chromium(live_server, settings):
             origin,
             beta_card,
             preferred_day=10,
-            time_zone="Asia/Tokyo",
+            time_zone="Asia/Manila",
         )
         _assert_no_secrets_in_browser(page, browser_secrets)
 
@@ -337,10 +337,10 @@ def test_owner_scheduled_execution_journey_in_chromium(live_server, settings):
         assert link_a_second_due > link_a_first_due
         assert link_a_second_period != link_a_first_period
         last_local_a, last_utc_a = format_schedule_instant(
-            link_a_first_due, "America/New_York"
+            link_a_first_due, "Asia/Manila"
         )
         next_local_a, next_utc_a = format_schedule_instant(
-            link_a_second_due, "America/New_York"
+            link_a_second_due, "Asia/Manila"
         )
 
         page.goto(f"{origin}/dashboard/")
@@ -401,12 +401,12 @@ def test_owner_scheduled_execution_journey_in_chromium(live_server, settings):
         assert _count_executions(link_a_id) == 1
 
         # 5. Reconcile elapsed local calendar day as Missed on Link B.
-        tokyo_tz = ZoneInfo("Asia/Tokyo")
-        link_b_due_local = link_b_first_due.astimezone(tokyo_tz)
+        manila_tz = ZoneInfo("Asia/Manila")
+        link_b_due_local = link_b_first_due.astimezone(manila_tz)
         link_b_missed_now_utc = datetime.combine(
             link_b_due_local.date() + timedelta(days=1),
             time(1, 0),
-            tzinfo=tokyo_tz,
+            tzinfo=manila_tz,
         ).astimezone(dt_timezone.utc)
 
         beta_missed = _run_worker_subprocess(
@@ -430,7 +430,7 @@ def test_owner_scheduled_execution_journey_in_chromium(live_server, settings):
         assert link_b_second_due > link_b_first_due
         assert link_b_second_period != link_b_first_period
         next_local_b, next_utc_b = format_schedule_instant(
-            link_b_second_due, "Asia/Tokyo"
+            link_b_second_due, "Asia/Manila"
         )
 
         page.goto(f"{origin}/dashboard/")

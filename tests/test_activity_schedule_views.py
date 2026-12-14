@@ -312,8 +312,8 @@ def test_unverified_and_mfa_links_can_save_paused_but_block_enablement_with_409(
     preview_resp = client.post(
         f"/mega/links/{link.pk}/schedule/",
         {
-            "preferred_day": "15",
-            "time_zone": "America/New_York",
+            "preferred_day": "23",
+            "time_zone": "Asia/Manila",
             "enable_now": "on",
             "expected_revision": "0",
             "intent": "preview",
@@ -329,8 +329,8 @@ def test_unverified_and_mfa_links_can_save_paused_but_block_enablement_with_409(
     confirm_blocked = client.post(
         f"/mega/links/{link.pk}/schedule/",
         {
-            "preferred_day": "15",
-            "time_zone": "America/New_York",
+            "preferred_day": "23",
+            "time_zone": "Asia/Manila",
             "enable_now": "on",
             "expected_revision": "0",
             "intent": "confirm",
@@ -358,8 +358,8 @@ def test_unverified_and_mfa_links_can_save_paused_but_block_enablement_with_409(
     save_paused = client.post(
         f"/mega/links/{link.pk}/schedule/",
         {
-            "preferred_day": "15",
-            "time_zone": "America/New_York",
+            "preferred_day": "23",
+            "time_zone": "Asia/Manila",
             "expected_revision": "0",
             "intent": "confirm",
         },
@@ -369,8 +369,8 @@ def test_unverified_and_mfa_links_can_save_paused_but_block_enablement_with_409(
     assert "no-store" in save_paused["Cache-Control"]
 
     sched = Schedule.objects.get(link=link)
-    assert sched.preferred_day == 15
-    assert sched.time_zone == "America/New_York"
+    assert sched.preferred_day == 23
+    assert sched.time_zone == "Asia/Manila"
     assert sched.is_enabled is False
     assert sched.next_due_at is None
     link.refresh_from_db()
@@ -418,7 +418,7 @@ def test_preview_displays_clamping_dst_and_rollover_explanations(
     _verify_link(owner, link, private_b64=private_b64)
     _login_owner(client)
 
-    # 1. Clamping day 31 in April 2026 -> 2026-04-30 09:00 EDT (13:00 UTC)
+    # 1. April shared start in Manila and UTC.
     with patch(
         "megalogin.activity.services._resolve_now_utc",
         return_value=datetime(2026, 4, 1, 10, 0, tzinfo=dt_timezone.utc),
@@ -426,41 +426,41 @@ def test_preview_displays_clamping_dst_and_rollover_explanations(
         clamp_resp = client.post(
             f"/mega/links/{link.pk}/schedule/",
             {
-                "preferred_day": "31",
-                "time_zone": "America/New_York",
+                "preferred_day": "23",
+                "time_zone": "Asia/Manila",
                 "expected_revision": "0",
                 "intent": "preview",
             },
         )
     assert clamp_resp.status_code == 200
     clamp_html = clamp_resp.content.decode()
-    assert "2026-04-30 09:00" in clamp_html
-    assert "2026-04-30 13:00 UTC" in clamp_html
-    assert "America/New_York" in clamp_html
+    assert "2026-04-23 01:00" in clamp_html
+    assert "2026-04-22 17:00 UTC" in clamp_html
+    assert "Asia/Manila" in clamp_html
     assert "2026-04" in clamp_html
-    assert "clamped" in clamp_html.lower()
+    assert "clamped" not in clamp_html.lower()
     assert "MEGA_MODE=simulated" in clamp_html
     assert "V-03" in clamp_html
     assert Schedule.objects.count() == 0
 
-    # 2. Month-rollover explanation when preferred day already passed this month
+    # 2. Joining after the shared start rolls to next month.
     with patch(
         "megalogin.activity.services._resolve_now_utc",
-        return_value=datetime(2026, 4, 20, 10, 0, tzinfo=dt_timezone.utc),
+        return_value=datetime(2026, 4, 24, 10, 0, tzinfo=dt_timezone.utc),
     ):
         passed_resp = client.post(
             f"/mega/links/{link.pk}/schedule/",
             {
-                "preferred_day": "10",
-                "time_zone": "UTC",
+                "preferred_day": "23",
+                "time_zone": "Asia/Manila",
                 "expected_revision": "0",
                 "intent": "preview",
             },
         )
     assert passed_resp.status_code == 200
     passed_html = passed_resp.content.decode()
-    assert "2026-04-21 09:00" in passed_html
-    assert "2026-04-21 09:00 UTC" in passed_html
+    assert "2026-05-23 01:00" in passed_html
+    assert "2026-05-22 17:00 UTC" in passed_html
     assert "already passed" in passed_html.lower()
 
     # 3. No remaining day this month rolls over to next month
@@ -471,15 +471,15 @@ def test_preview_displays_clamping_dst_and_rollover_explanations(
         next_month_resp = client.post(
             f"/mega/links/{link.pk}/schedule/",
             {
-                "preferred_day": "10",
-                "time_zone": "UTC",
+                "preferred_day": "23",
+                "time_zone": "Asia/Manila",
                 "expected_revision": "0",
                 "intent": "preview",
             },
         )
     assert next_month_resp.status_code == 200
     next_month_html = next_month_resp.content.decode()
-    assert "2026-05-10 09:00" in next_month_html
+    assert "2026-05-23 01:00" in next_month_html
     assert "2026-05" in next_month_html
     assert "next month" in next_month_html.lower()
 
@@ -492,14 +492,14 @@ def test_preview_displays_clamping_dst_and_rollover_explanations(
     )
     assert dst_slot.dst_adjustment == "skipped_next_valid"
     with patch(
-        "megalogin.activity.services.calculate_next_scheduled_run",
+        "megalogin.activity.services.next_shared_slot",
         return_value=dst_slot,
     ):
         dst_resp = client.post(
             f"/mega/links/{link.pk}/schedule/",
             {
-                "preferred_day": "8",
-                "time_zone": "America/New_York",
+                "preferred_day": "23",
+                "time_zone": "Asia/Manila",
                 "expected_revision": "0",
                 "intent": "preview",
             },
@@ -524,15 +524,15 @@ def test_preview_displays_clamping_dst_and_rollover_explanations(
         attempted_resp = client.post(
             f"/mega/links/{link.pk}/schedule/",
             {
-                "preferred_day": "25",
-                "time_zone": "UTC",
+                "preferred_day": "23",
+                "time_zone": "Asia/Manila",
                 "expected_revision": "1",
                 "intent": "preview",
             },
         )
     assert attempted_resp.status_code == 200
     attempted_html = attempted_resp.content.decode()
-    assert "2026-05-25 09:00" in attempted_html
+    assert "2026-05-23 01:00" in attempted_html
     assert "already" in attempted_html.lower()
 
 
@@ -565,21 +565,21 @@ def test_verified_multi_link_preview_confirm_edit_disable_reenable_and_fail_clos
         assert 'href="https://mega.nz/login"' in get_a_html
         assert "Preview schedule" in get_a_html
 
-        # 2. Preview day 31 in America/New_York -> 2026-04-30 09:00 / 13:00 UTC
+        # 2. Preview the shared time in both zones.
         prev_a = client.post(
             f"/mega/links/{link_a.pk}/schedule/",
             {
-                "preferred_day": "31",
-                "time_zone": "America/New_York",
+                "preferred_day": "23",
+                "time_zone": "Asia/Manila",
                 "expected_revision": "0",
                 "intent": "preview",
             },
         )
         assert prev_a.status_code == 200
         prev_a_html = prev_a.content.decode()
-        assert "2026-04-30 09:00" in prev_a_html
-        assert "2026-04-30 13:00 UTC" in prev_a_html
-        assert "America/New_York" in prev_a_html
+        assert "2026-04-23 01:00" in prev_a_html
+        assert "2026-04-22 17:00 UTC" in prev_a_html
+        assert "Asia/Manila" in prev_a_html
         assert "Confirm and save schedule" in prev_a_html
         assert Schedule.objects.count() == 0
 
@@ -588,8 +588,8 @@ def test_verified_multi_link_preview_confirm_edit_disable_reenable_and_fail_clos
             blocked_flag = client.post(
                 f"/mega/links/{link_a.pk}/schedule/",
                 {
-                    "preferred_day": "31",
-                    "time_zone": "America/New_York",
+                    "preferred_day": "23",
+                    "time_zone": "Asia/Manila",
                     "enable_now": "on",
                     "expected_revision": "0",
                     "intent": "confirm",
@@ -602,8 +602,8 @@ def test_verified_multi_link_preview_confirm_edit_disable_reenable_and_fail_clos
         conf_a = client.post(
             f"/mega/links/{link_a.pk}/schedule/",
             {
-                "preferred_day": "31",
-                "time_zone": "America/New_York",
+                "preferred_day": "23",
+                "time_zone": "Asia/Manila",
                 "enable_now": "on",
                 "expected_revision": "0",
                 "intent": "confirm",
@@ -623,10 +623,10 @@ def test_verified_multi_link_preview_confirm_edit_disable_reenable_and_fail_clos
 
         assert "Scheduled" in card_a
         assert "Scheduled (simulated)" in card_a
-        assert "Preferred day 31" in card_a
-        assert "America/New_York" in card_a
-        assert "2026-04-30 09:00" in card_a
-        assert "2026-04-30 13:00 UTC" in card_a
+        assert "Shared day 23" in card_a
+        assert "Asia/Manila" in card_a
+        assert "2026-04-23 01:00" in card_a
+        assert "2026-04-22 17:00 UTC" in card_a
         assert "Last successful scheduled run" in card_a
         assert "None yet" in card_a
         assert f'href="/mega/links/{link_a.pk}/schedule/"' in card_a
@@ -651,8 +651,8 @@ def test_verified_multi_link_preview_confirm_edit_disable_reenable_and_fail_clos
         stale_conf = client.post(
             f"/mega/links/{link_a.pk}/schedule/",
             {
-                "preferred_day": "15",
-                "time_zone": "Asia/Tokyo",
+                "preferred_day": "23",
+                "time_zone": "Asia/Manila",
                 "enable_now": "on",
                 "expected_revision": "0",
                 "intent": "confirm",
@@ -662,12 +662,12 @@ def test_verified_multi_link_preview_confirm_edit_disable_reenable_and_fail_clos
         assert "no-store" in stale_conf["Cache-Control"]
         assert 'role="alert"' in stale_conf.content.decode()
 
-        # 6. Edit preview & confirm day 15 in Asia/Tokyo (expected_revision=1)
+        # 6. Reconfirm participation using the original revision.
         edit_prev = client.post(
             f"/mega/links/{link_a.pk}/schedule/",
             {
-                "preferred_day": "15",
-                "time_zone": "Asia/Tokyo",
+                "preferred_day": "23",
+                "time_zone": "Asia/Manila",
                 "enable_now": "on",
                 "expected_revision": "1",
                 "intent": "preview",
@@ -675,15 +675,15 @@ def test_verified_multi_link_preview_confirm_edit_disable_reenable_and_fail_clos
         )
         assert edit_prev.status_code == 200
         edit_prev_html = edit_prev.content.decode()
-        assert "2026-04-15 09:00" in edit_prev_html
-        assert "2026-04-15 00:00 UTC" in edit_prev_html
-        assert "Asia/Tokyo" in edit_prev_html
+        assert "2026-04-23 01:00" in edit_prev_html
+        assert "2026-04-22 17:00 UTC" in edit_prev_html
+        assert "Asia/Manila" in edit_prev_html
 
         edit_conf = client.post(
             f"/mega/links/{link_a.pk}/schedule/",
             {
-                "preferred_day": "15",
-                "time_zone": "Asia/Tokyo",
+                "preferred_day": "23",
+                "time_zone": "Asia/Manila",
                 "enable_now": "on",
                 "expected_revision": "1",
                 "intent": "confirm",
@@ -694,10 +694,10 @@ def test_verified_multi_link_preview_confirm_edit_disable_reenable_and_fail_clos
 
         sched_a = Schedule.objects.get(link=link_a)
         assert sched_a.schedule_revision == 2
-        assert sched_a.preferred_day == 15
-        assert sched_a.time_zone == "Asia/Tokyo"
+        assert sched_a.preferred_day == 23
+        assert sched_a.time_zone == "Asia/Manila"
 
-        # 7. Disable Link A schedule -> retains day 15 & Asia/Tokyo, clears next_due_at
+        # 7. Pause participation and clear the next run.
         dis_resp = client.post(f"/mega/links/{link_a.pk}/schedule/disable/")
         assert dis_resp.status_code == 302
         assert dis_resp["Location"] == "/dashboard/?mega=schedule_disabled"
@@ -707,8 +707,8 @@ def test_verified_multi_link_preview_confirm_edit_disable_reenable_and_fail_clos
         assert sched_a.is_enabled is False
         assert sched_a.next_due_at is None
         assert sched_a.effective_local_period == ""
-        assert sched_a.preferred_day == 15
-        assert sched_a.time_zone == "Asia/Tokyo"
+        assert sched_a.preferred_day == 23
+        assert sched_a.time_zone == "Asia/Manila"
         assert sched_a.schedule_revision == 3
 
         dash_dis = client.get("/dashboard/?mega=schedule_disabled")
@@ -716,8 +716,8 @@ def test_verified_multi_link_preview_confirm_edit_disable_reenable_and_fail_clos
         card_a_dis = _card_for(dash_dis.content.decode(), "sched-alpha@example.test")
         assert "Disabled" in card_a_dis
         assert "Paused" in card_a_dis
-        assert "Preferred day 15" in card_a_dis
-        assert "Asia/Tokyo" in card_a_dis
+        assert "Shared day 23" in card_a_dis
+        assert "Asia/Manila" in card_a_dis
         assert f'href="/mega/links/{link_a.pk}/schedule/enable/"' in card_a_dis
         assert "Enable schedule" in card_a_dis
 
@@ -726,9 +726,9 @@ def test_verified_multi_link_preview_confirm_edit_disable_reenable_and_fail_clos
         assert en_get.status_code == 200
         assert "no-store" in en_get["Cache-Control"]
         en_get_html = en_get.content.decode()
-        assert "2026-04-15 09:00" in en_get_html
-        assert "2026-04-15 00:00 UTC" in en_get_html
-        assert "Asia/Tokyo" in en_get_html
+        assert "2026-04-23 01:00" in en_get_html
+        assert "2026-04-22 17:00 UTC" in en_get_html
+        assert "Asia/Manila" in en_get_html
         assert "MEGA_MODE=simulated" in en_get_html
         assert "V-03" in en_get_html
         assert "Confirm and enable schedule" in en_get_html
@@ -750,8 +750,8 @@ def test_verified_multi_link_preview_confirm_edit_disable_reenable_and_fail_clos
         save_b = client.post(
             f"/mega/links/{link_b.pk}/schedule/",
             {
-                "preferred_day": "20",
-                "time_zone": "Europe/Berlin",
+                "preferred_day": "23",
+                "time_zone": "Asia/Manila",
                 "expected_revision": "0",
                 "intent": "confirm",
             },
@@ -779,8 +779,8 @@ def test_post_credential_rotation_dashboard_preserves_link_b_and_unverified_stri
     client.post(
         f"/mega/links/{link_a.pk}/schedule/",
         {
-            "preferred_day": "15",
-            "time_zone": "Asia/Tokyo",
+            "preferred_day": "23",
+            "time_zone": "Asia/Manila",
             "enable_now": "on",
             "expected_revision": "0",
             "intent": "confirm",
@@ -789,8 +789,8 @@ def test_post_credential_rotation_dashboard_preserves_link_b_and_unverified_stri
     client.post(
         f"/mega/links/{link_b.pk}/schedule/",
         {
-            "preferred_day": "20",
-            "time_zone": "Europe/Berlin",
+            "preferred_day": "23",
+            "time_zone": "Asia/Manila",
             "enable_now": "on",
             "expected_revision": "0",
             "intent": "confirm",
@@ -818,16 +818,16 @@ def test_post_credential_rotation_dashboard_preserves_link_b_and_unverified_stri
     assert card_a.count("Pending verification") == 1
     assert card_a.lower().count("disabled") == 1
     assert "Paused" in card_a
-    assert "Preferred day 15" in card_a
-    assert "Asia/Tokyo" in card_a
+    assert "Shared day 23" in card_a
+    assert "Asia/Manila" in card_a
     assert "Enable schedule" not in card_a
     assert "Disable schedule" not in card_a
 
     assert "Verified" in card_b
     assert "Scheduled" in card_b
     assert "Scheduled (simulated)" in card_b
-    assert "Preferred day 20" in card_b
-    assert "Europe/Berlin" in card_b
+    assert "Shared day 23" in card_b
+    assert "Asia/Manila" in card_b
 
 
 @pytest.mark.django_db
@@ -858,8 +858,8 @@ def test_secret_canary_never_leaks_across_schedule_web_db_or_logs(
             client.post(
                 f"/mega/links/{link_v.pk}/schedule/",
                 {
-                    "preferred_day": "99",
-                    "time_zone": "Invalid/Zone",
+                    "preferred_day": "23",
+                    "time_zone": "Asia/Manila",
                     "expected_revision": "0",
                     "intent": "preview",
                 },
@@ -869,8 +869,8 @@ def test_secret_canary_never_leaks_across_schedule_web_db_or_logs(
             client.post(
                 f"/mega/links/{link_p.pk}/schedule/",
                 {
-                    "preferred_day": "10",
-                    "time_zone": "UTC",
+                    "preferred_day": "23",
+                    "time_zone": "Asia/Manila",
                     "enable_now": "on",
                     "expected_revision": "0",
                     "intent": "confirm",
@@ -881,8 +881,8 @@ def test_secret_canary_never_leaks_across_schedule_web_db_or_logs(
             client.post(
                 f"/mega/links/{link_v.pk}/schedule/",
                 {
-                    "preferred_day": "10",
-                    "time_zone": "America/New_York",
+                    "preferred_day": "23",
+                    "time_zone": "Asia/Manila",
                     "expected_revision": "0",
                     "intent": "preview",
                 },
@@ -892,8 +892,8 @@ def test_secret_canary_never_leaks_across_schedule_web_db_or_logs(
             client.post(
                 f"/mega/links/{link_v.pk}/schedule/",
                 {
-                    "preferred_day": "10",
-                    "time_zone": "America/New_York",
+                    "preferred_day": "23",
+                    "time_zone": "Asia/Manila",
                     "enable_now": "on",
                     "expected_revision": "0",
                     "intent": "confirm",
@@ -1001,8 +1001,8 @@ def test_editing_enabled_schedule_uncheck_pauses_and_in_progress_edit_works(
             client.post(
                 f"/mega/links/{link_sched.pk}/schedule/",
                 {
-                    "preferred_day": "10",
-                    "time_zone": "UTC",
+                    "preferred_day": "23",
+                    "time_zone": "Asia/Manila",
                     "enable_now": "on",
                     "expected_revision": "0",
                     "intent": "confirm",
@@ -1014,8 +1014,8 @@ def test_editing_enabled_schedule_uncheck_pauses_and_in_progress_edit_works(
             client.post(
                 f"/mega/links/{link_prog.pk}/schedule/",
                 {
-                    "preferred_day": "12",
-                    "time_zone": "UTC",
+                    "preferred_day": "23",
+                    "time_zone": "Asia/Manila",
                     "enable_now": "on",
                     "expected_revision": "0",
                     "intent": "confirm",
@@ -1032,8 +1032,8 @@ def test_editing_enabled_schedule_uncheck_pauses_and_in_progress_edit_works(
         pause_preview = client.post(
             f"/mega/links/{link_sched.pk}/schedule/",
             {
-                "preferred_day": "18",
-                "time_zone": "Asia/Tokyo",
+                "preferred_day": "23",
+                "time_zone": "Asia/Manila",
                 "expected_revision": "1",
                 "intent": "preview",
             },
@@ -1053,8 +1053,8 @@ def test_editing_enabled_schedule_uncheck_pauses_and_in_progress_edit_works(
             pause_confirm = client.post(
                 f"/mega/links/{link_sched.pk}/schedule/",
                 {
-                    "preferred_day": "18",
-                    "time_zone": "Asia/Tokyo",
+                    "preferred_day": "23",
+                    "time_zone": "Asia/Manila",
                     "expected_revision": "1",
                     "intent": "confirm",
                 },
@@ -1064,8 +1064,8 @@ def test_editing_enabled_schedule_uncheck_pauses_and_in_progress_edit_works(
 
             sched_a.refresh_from_db()
             link_sched.refresh_from_db()
-            assert sched_a.preferred_day == 18
-            assert sched_a.time_zone == "Asia/Tokyo"
+            assert sched_a.preferred_day == 23
+            assert sched_a.time_zone == "Asia/Manila"
             assert sched_a.is_enabled is False
             assert sched_a.next_due_at is None
             assert sched_a.effective_local_period == ""
@@ -1076,8 +1076,8 @@ def test_editing_enabled_schedule_uncheck_pauses_and_in_progress_edit_works(
             prog_preview = client.post(
                 f"/mega/links/{link_prog.pk}/schedule/",
                 {
-                    "preferred_day": "22",
-                    "time_zone": "Europe/Berlin",
+                    "preferred_day": "23",
+                    "time_zone": "Asia/Manila",
                     "enable_now": "on",
                     "expected_revision": "1",
                     "intent": "preview",
@@ -1086,13 +1086,13 @@ def test_editing_enabled_schedule_uncheck_pauses_and_in_progress_edit_works(
             assert prog_preview.status_code == 200
             prog_preview_html = prog_preview.content.decode()
             assert 'role="alert"' not in prog_preview_html
-            assert "2026-05-22 09:00" in prog_preview_html
+            assert "2026-05-23 01:00" in prog_preview_html
 
             prog_confirm = client.post(
                 f"/mega/links/{link_prog.pk}/schedule/",
                 {
-                    "preferred_day": "22",
-                    "time_zone": "Europe/Berlin",
+                    "preferred_day": "23",
+                    "time_zone": "Asia/Manila",
                     "enable_now": "on",
                     "expected_revision": "1",
                     "intent": "confirm",
@@ -1103,12 +1103,12 @@ def test_editing_enabled_schedule_uncheck_pauses_and_in_progress_edit_works(
 
             sched_b = Schedule.objects.get(link=link_prog)
             link_prog.refresh_from_db()
-            assert sched_b.preferred_day == 22
-            assert sched_b.time_zone == "Europe/Berlin"
+            assert sched_b.preferred_day == 23
+            assert sched_b.time_zone == "Asia/Manila"
             assert sched_b.is_enabled is True
             assert sched_b.effective_local_period == "2026-05"
             assert sched_b.next_due_at == datetime(
-                2026, 5, 22, 7, 0, tzinfo=dt_timezone.utc
+                2026, 5, 22, 17, 0, tzinfo=dt_timezone.utc
             )
             assert sched_b.schedule_revision == 2
             assert link_prog.automation_state == MegaLink.AUTOMATION_IN_PROGRESS
@@ -1117,8 +1117,8 @@ def test_editing_enabled_schedule_uncheck_pauses_and_in_progress_edit_works(
             prog_pause_confirm = client.post(
                 f"/mega/links/{link_prog.pk}/schedule/",
                 {
-                    "preferred_day": "24",
-                    "time_zone": "UTC",
+                    "preferred_day": "23",
+                    "time_zone": "Asia/Manila",
                     "expected_revision": "2",
                     "intent": "confirm",
                 },
@@ -1130,8 +1130,8 @@ def test_editing_enabled_schedule_uncheck_pauses_and_in_progress_edit_works(
 
             sched_b.refresh_from_db()
             link_prog.refresh_from_db()
-            assert sched_b.preferred_day == 24
-            assert sched_b.time_zone == "UTC"
+            assert sched_b.preferred_day == 23
+            assert sched_b.time_zone == "Asia/Manila"
             assert sched_b.is_enabled is False
             assert sched_b.next_due_at is None
             assert sched_b.effective_local_period == ""
@@ -1145,8 +1145,8 @@ def test_editing_enabled_schedule_uncheck_pauses_and_in_progress_edit_works(
         blocked_reenable = client.post(
             f"/mega/links/{link_prog.pk}/schedule/",
             {
-                "preferred_day": "24",
-                "time_zone": "UTC",
+                "preferred_day": "23",
+                "time_zone": "Asia/Manila",
                 "enable_now": "on",
                 "expected_revision": "3",
                 "intent": "confirm",
@@ -1198,14 +1198,14 @@ def test_repeated_dst_preview_and_last_successful_run_rendering(
     )
     assert repeated_slot.dst_adjustment == "repeated_first_occurrence"
     with patch(
-        "megalogin.activity.services.calculate_next_scheduled_run",
+        "megalogin.activity.services.next_shared_slot",
         return_value=repeated_slot,
     ):
         resp = client.post(
             f"/mega/links/{link.pk}/schedule/",
             {
-                "preferred_day": "1",
-                "time_zone": "America/New_York",
+                "preferred_day": "23",
+                "time_zone": "Asia/Manila",
                 "expected_revision": "0",
                 "intent": "preview",
             },
@@ -1256,8 +1256,8 @@ def test_schedule_enable_revision_conflict_mode_block_and_concurrent_delete_404(
         client.post(
             f"/mega/links/{link.pk}/schedule/",
             {
-                "preferred_day": "10",
-                "time_zone": "UTC",
+                "preferred_day": "23",
+                "time_zone": "Asia/Manila",
                 "expected_revision": "0",
                 "intent": "confirm",
             },
@@ -1268,8 +1268,8 @@ def test_schedule_enable_revision_conflict_mode_block_and_concurrent_delete_404(
         client.post(
             f"/mega/links/{link.pk}/schedule/",
             {
-                "preferred_day": "15",
-                "time_zone": "America/New_York",
+                "preferred_day": "23",
+                "time_zone": "Asia/Manila",
                 "expected_revision": "1",
                 "intent": "confirm",
             },
@@ -1330,8 +1330,8 @@ def test_schedule_enable_revision_conflict_mode_block_and_concurrent_delete_404(
         resp_edit_404 = client.post(
             f"/mega/links/{link.pk}/schedule/",
             {
-                "preferred_day": "15",
-                "time_zone": "America/New_York",
+                "preferred_day": "23",
+                "time_zone": "Asia/Manila",
                 "expected_revision": "0",
                 "intent": "confirm",
             },
@@ -1345,8 +1345,8 @@ def test_schedule_enable_revision_conflict_mode_block_and_concurrent_delete_404(
         resp_preview_404 = client.post(
             f"/mega/links/{link.pk}/schedule/",
             {
-                "preferred_day": "15",
-                "time_zone": "America/New_York",
+                "preferred_day": "23",
+                "time_zone": "Asia/Manila",
                 "expected_revision": "4",
                 "intent": "preview",
             },

@@ -50,6 +50,8 @@ Treat policy eligibility, credential verification, automation state, and run out
 
 ## F-04 · Scheduled MEGA sign-in and sign-out
 
+**Local simulation, 12 December 2026.** Use [one shared monthly day](#f-06--monthly-schedule). The batch runs in the background, so the owner can close the website. Process eligible accounts **one at a time**. Record each account’s outcome, including any uncertainty about sign-out, before starting the next. A failure on one account remains visible and does not prevent the others from being checked. Once every account has a recorded outcome or reason for skipping it, request [one monthly backup](#megalogin-backups).
+
 - **Purpose and description.** Reduce missed account activity through a monthly confirmed sign-in followed by immediate sign-out.
 - **Owner interactions.** Enable or disable the schedule, see whether the run is in progress, and review the result and next scheduled date.
 - **Expected behavior and business rules.** When due, run only for an eligible, enabled, verified account and a permitted method confirmed to qualify. Confirm authentication, immediately sign out of the session opened for that run, and verify closure. Record and display the separate outcomes and calculate the next date under F-06. Leave the owner's other sessions, MEGA settings, and files untouched.
@@ -72,6 +74,15 @@ Treat policy eligibility, credential verification, automation state, and run out
 
 ## F-06 · Monthly schedule
 
+**Local simulation, 12 December 2026.** The shared batch starts on the **23rd of every month at 1:00 AM**. The owner confirmed `Asia/Manila`. Show the next shared date, time and zone before saving. This is the batch start time. Later accounts wait their turn. Each account keeps its own eligibility, verification, enablement, pause state and history. A disabled account skips the batch without changing the calendar for others. Manual tests and verification remain on demand and never move the shared date.
+
+**Owner-confirmed transition.** The 23rd exists in every month. If this month’s shared date has passed, start next month. Show the impact of replacing different existing schedules and ask the owner to confirm the shared date before migration. Preserve previous attempts and prevent a second scheduled run in the same month.
+
+**Participation and expiry.** The first shared opportunity is strictly after activation. Existing participants have until local midnight. A late worker records Missed and retains the next monthly date. A previous attempt, including an interrupted one, blocks a second opportunity. Unconverted schedules stay on hold. A preview requires confirmation again after a conflicting edit.
+
+<details>
+<summary>Historical Phase 5 calendar, superseded for local simulation</summary>
+
 - **Purpose and description.** Give the owner a predictable opportunity for qualifying activity every calendar month while automation is enabled.
 - **Owner interactions.** Choose a calendar day from 1 to 31 and a time zone, review the effective date, change the schedule, and enable or disable it. View the next planned run and last successful scheduled run.
 - **Expected behavior and business rules.** Schedule one planned run per enabled calendar month. Use the last day in shorter months and return to the preferred day when available. Calculate dates in the selected time zone and display that zone with the next run. A date or zone change applies to future runs. If the proposed date already passed and there has been no scheduled attempt this month, use the next available day this month. If a scheduled attempt already occurred that month or is in progress, apply the change to the next month. Show the date before confirming an edit or re-enabling.
@@ -80,6 +91,8 @@ Treat policy eligibility, credential verification, automation state, and run out
 - **Limitations and dependencies.** Monthly describes the planned cadence. Failures and interruptions can prevent a successful cycle. The default execution time within the scheduled local day remains open. Depends on F-02 and F-03. F-04 uses this schedule, and F-07 shows its state.
 - **Acceptance criteria.** A schedule set for the 31st shows the last day of February and March 31 thereafter. Edits show the next effective date without creating a second scheduled attempt in the same month. Failed and missed runs remain visible and do not advance the last successful run. Disabling clears the next execution date while keeping the preferred day and time zone.
 - **Priority.** Core.
+
+</details>
 
 ## F-07 · Status, activity history, and attention notices
 
@@ -92,13 +105,39 @@ Treat policy eligibility, credential verification, automation state, and run out
 - **Acceptance criteria.** The owner can tell a manual test from a scheduled run, and a successful sign-in with unconfirmed sign-out displays as partial. A missed cycle produces an attention notice and leaves the previous confirmed dates accurate. An unauthenticated visitor sees no history.
 - **Priority.** Core.
 
+### Proposed email alerts for recovery
+
+An independent monitor should email the owner if the monthly batch or its backup misses its deadline, even when MegaLogin never starts. A completed batch can still contain an account that needs attention. Preserve the separate F-07 notices for those outcomes. A failure email should identify the affected task, time and next action without revealing account identifiers or credentials. The owner reviews the recorded outcome before intervening. An alert never starts a new sign-in.
+
+## MegaLogin backups
+
+**Local simulation, 12 December 2026.** Back up MegaLogin configuration and activity history only. Never access or copy files stored in MEGA. Use the [recovery safeguards](TECH.md#4-database-design-and-data-management) for all three triggers.
+
+| Backup | When it runs | Expected result |
+| --- | --- | --- |
+| Automatic after changes | After each saved change to recoverable data, except results produced by the monthly batch itself. Owner edits during a batch still count. Examples include linking or removing an account, changing a schedule, enabling or pausing a link, and saving a verification or manual test result. | The backup reflects the committed change. Reads, rejected edits, rolled-back writes and backup bookkeeping trigger nothing. |
+| Manual | The authenticated owner selects **Back up now**. | Request a fresh backup without starting a sign-in or changing the schedule. |
+| Monthly | After the final account’s sign-out outcome and all batch results are saved, even if some accounts failed or were skipped. | One backup for the whole month’s batch. Individual batch results do not each trigger an export. A failed last account must not suppress the backup. |
+
+**Retention chosen on 12 December 2026.** Count verified backups separately in each category. Keep up to nine verified snapshots in total once rotation finishes.
+
+| Category | Copies retained | Expiry |
+| --- | --- | --- |
+| Automatic after changes | Latest three | Each expires 60 days after creation, even when fewer than three remain. |
+| Manual | Latest three | Same 60-day limit, independent of automatic backups. |
+| Monthly | Latest three | No age limit. Replace the oldest only after verifying a newer monthly backup. |
+
+A failed export never displaces a verified copy. The 60-day limit still applies to automatic and manual backups. Three consecutive monthly snapshots can span 62 days. The monthly exception protects that recovery history through a missed month. Backup retention is separate from the activity history shown in the app.
+
+**Local safeguards and recovery requirements.** Show the trigger, request time, state and last verified backup time. Distinguish pending, completed and failed backups. A backup failure keeps the previous good copy and account outcomes intact. Retry only the backup. An interrupted batch stays incomplete until reconciled. A manual or change-triggered copy cannot stand in for the final monthly copy. Keep expired and removed account access disabled on restore.
+
 ## Proposed features
 
 ### P-01 · Additional personally owned MEGA accounts
 
 - **Purpose and description.** Give the same owner one place to manage more than one eligible personal MEGA account, if there is a preservation reason for each one.
-- **Owner interactions.** Link, select, verify, schedule, test, or remove each eligible account independently. See its status and history.
-- **Expected behavior and business rules.** Keep a single private website owner. Each personally owned MEGA link has independent verification, schedule, and results. Changing or removing one link leaves the others intact. MEGA's one-free-account restriction applies. Friend-owned links follow P-02.
+- **Owner interactions.** Link, select, verify, enable, test or remove each eligible account independently. See its status and history.
+- **Expected behavior and business rules.** Keep a single private website owner. Each personally owned MEGA link has independent verification, participation and results under the shared calendar. Changing or removing one link leaves the others intact. MEGA's one-free-account restriction applies. Friend-owned links follow P-02.
 - **Validation.** Confirm that each account is personally owned and that the account combination and intended use are permitted by MEGA. A successful sign-in does not establish eligibility.
 - **Edge cases and failures.** A duplicate, ineligible, or uncertain link cannot be enabled. A challenge or failed run on one account leaves the others' results and schedules intact.
 - **Limitations and dependencies.** Requires explicit approval to expand PILLAR.md, MEGA policy confirmation, and F-01 through F-07. MEGA says active Pro accounts are exempt from inactivity, so linking a paid account needs its own preservation justification. [MEGA Help Centre on account expiry](https://help.mega.io/accounts/create-account/account-expiry)

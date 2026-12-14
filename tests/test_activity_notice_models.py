@@ -240,6 +240,9 @@ def test_notice_migration_preserves_preexisting_activity():
             before["mega", "MegaLink"][0]
         ) == {"last_confirmed_signin_at"}
         after["mega", "MegaLink"][0].pop("last_confirmed_signin_at")
+        # Schema migration preserves the old schedule without opting it in.
+        assert after["activity", "Schedule"][0].pop("calendar_id") is None
+        assert not new_apps.get_model("activity", "SharedCalendar").objects.exists()
         assert after == before
         assert not new_apps.get_model("activity", "Notice").objects.exists()
     finally:

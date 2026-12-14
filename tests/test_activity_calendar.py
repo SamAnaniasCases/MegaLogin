@@ -9,6 +9,7 @@ from django.utils import timezone as dj_timezone
 from megalogin.activity.apps import ActivityConfig
 from megalogin.activity.calendar import (
     DEFAULT_SCHEDULE_LOCAL_TIME,
+    LEGACY_LOCAL_TIME,
     InvalidScheduleInputError,
     ScheduledSlot,
     _selectable_timezone_set,
@@ -32,7 +33,8 @@ def test_activity_app_registered():
 
 
 def test_default_schedule_local_time_is_naive_9am():
-    assert DEFAULT_SCHEDULE_LOCAL_TIME == time(9, 0)
+    assert LEGACY_LOCAL_TIME == time(9, 0)
+    assert DEFAULT_SCHEDULE_LOCAL_TIME == time(1, 0)
     assert DEFAULT_SCHEDULE_LOCAL_TIME.tzinfo is None
 
 

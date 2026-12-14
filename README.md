@@ -83,7 +83,27 @@ uv run --locked python manage.py run_mega_verification --settings=megalogin.conf
 
 ### Configure simulated monthly schedules locally
 
-Once a linked MEGA account is verified on `/dashboard/`, click **Configure schedule** (or **Edit schedule**) to pick a preferred day of the month (`1–31`) and an IANA time zone (`zoneinfo`, backed by `tzdata`), preview the exact effective next run (local time at `09:00`, UTC equivalent, and any short-month clamping or DST adjustments), and optionally enable the simulated schedule. Live MEGA access and live scheduling remain disabled throughout Phase 5. The owner waived the [V-03 confirmation gate](docs/VALIDATION.md#v-03--mega-permission-and-inactivity-credit) for personal use. Permission and inactivity credit remain unverified.
+Use synthetic accounts only. On the dashboard, review any individual schedules awaiting conversion. The preview shows each old date and the first eligible shared date. Confirm to record elapsed periods as Missed and adopt the shared calendar. If a schedule has more than 24 elapsed periods, first confirm a bounded reconciliation of up to 24 periods, then review the refreshed preview before adopting the shared calendar. Paused accounts stay paused. Choose participation separately for each verified account.
+
+The batch starts on the **23rd at 01:00 Asia/Manila** (22nd at 17:00 UTC). Existing participants can run one at a time through the end of the Manila day. Enabling at or after the start joins next month. A recorded attempt or Missed period consumes that month. A late check records missed opportunities without replay. A scoped pass cannot close the batch. Run an unscoped pass to finish outstanding work. The [V-03 waiver](docs/VALIDATION.md#v-03--mega-permission-and-inactivity-credit) covers personal use. Permission, inactivity credit and file retention remain unverified.
+
+### Rehearse encrypted backups locally
+
+Set `MEGA_MODE=simulated`, `NOTICE_MODE=simulated`, `MEGA_LIVE_ENABLED=false` and `MEGA_SCHEDULING_ENABLED=false` in each shell. Before creating synthetic records give web and worker the same **separate** ephemeral backup public key. This example discards its private half. These rehearsal copies cannot be restored.
+
+```powershell
+$env:BACKUP_PUBLIC_KEY = uv run --locked python -c "from nacl.public import PrivateKey; import base64; print(base64.b64encode(bytes(PrivateKey.generate().public_key)).decode())"
+```
+
+Visit **Backups** for the latest request, verified copies and expiry by category. **Back up now** only queues a snapshot. Changes and completed monthly batches also queue snapshots. A missing or invalid public key records a failed request. Export and cleanup use separate local settings. Use the same disposable database and Django secret, omit credential and recovery keys, and point both processes at the same private directory outside the checkout.
+
+```powershell
+$env:LOCAL_BACKUP_DIR = Join-Path ([System.IO.Path]::GetTempPath()) ("ml-" + [guid]::NewGuid())
+uv run --locked python manage.py export_backups --settings=megalogin.config.backup --wait-seconds 30
+uv run --locked python manage.py prune_backups --settings=megalogin.config.cleanup
+```
+
+A pass exports at most 25 requests. A failed wake does not discard the saved request. Cleanup retries deletion of an unverified object without changing its failed status. PostgreSQL delivers a wake hint on commit to a waiting exporter. Invoke again for a backlog, lost wake or retries due after 5 and 30 minutes. Run cleanup even while idle. Each category keeps the latest three verified snapshots. Automatic and manual copies expire after 60 days even if physical cleanup is delayed. Monthly copies have no age limit. No timer or cloud service is installed. See the [local validation runbook](infra/validation/runbook.md).
 
 ### Run simulated scheduled MEGA cycles locally
 
@@ -94,7 +114,7 @@ $env:MEGA_MODE = "simulated"
 uv run --locked python manage.py check --settings=megalogin.config.worker
 uv run --locked python manage.py run_scheduled_mega_runs --settings=megalogin.config.worker
 # Optional: supply an explicit UTC timestamp (--now) or simulated outcome (--scenario)
-uv run --locked python manage.py run_scheduled_mega_runs --settings=megalogin.config.worker --now="2026-12-15T14:00:00Z" --scenario=confirmed
+uv run --locked python manage.py run_scheduled_mega_runs --settings=megalogin.config.worker --now="2026-12-22T17:00:00Z" --scenario=confirmed
 ```
 
 `run_scheduled_mega_runs` refuses to run outside `megalogin.config.worker` or if `MEGA_LIVE_ENABLED` or `MEGA_SCHEDULING_ENABLED` is enabled. Simulated success does not prove MEGA inactivity credit, and live MEGA remains disabled throughout Phase 5.

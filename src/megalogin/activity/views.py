@@ -52,6 +52,7 @@ from megalogin.mega.services import (
 _FormT = TypeVar("_FormT", bound=forms.Form)
 
 _ROLLOVER_NOTES: dict[str, str] = {
+    "shared_start_passed": "This month’s shared start has already passed. Participation starts next month.",
     "proposed_date_passed_next_available_day": (
         "This month's preferred day has already passed with no monthly attempt yet, "
         "so the next run is scheduled for the next available day this month."
@@ -520,3 +521,91 @@ def link_manual_test_view(
             status=409,
         )
     return redirect(f"{reverse('dashboard')}?mega=manual_test_queued")
+
+
+@no_store
+@owner_required
+@require_http_methods(["GET", "POST"])
+def calendar_transition(request: HttpRequest) -> HttpResponseBase:
+    from django.utils import timezone
+
+    from .calendar import next_shared_slot
+    from .transition import confirm_transition, preview_transition
+
+    owner = _require_owner()
+    error = ""
+    if request.method == "POST":
+        try:
+            complete = confirm_transition(owner, request.POST.get("confirmation", ""))
+        except (ScheduleRevisionConflictError, LiveMegaDisabledError) as exc:
+            error = str(exc)
+        else:
+            return redirect("dashboard" if complete else "calendar_transition")
+    now = timezone.now()
+    rows, confirmation = preview_transition(owner, now)
+    return render(
+        request,
+        "activity/calendar_transition.html",
+        {
+            "rows": rows,
+            "backlog": next((row for row in rows if row.more_elapsed), None),
+            "confirmation": confirmation,
+            "next": next_shared_slot(now_utc=now),
+            "blocked": any(row.blocked for row in rows),
+            "error": error,
+        },
+        status=409 if error else 200,
+    )
+
+
+@no_store
+@owner_required
+@require_GET
+def backups(request: HttpRequest) -> HttpResponseBase:
+    from django.utils import timezone
+
+    from .backup_export import LIFETIME, PENDING_CLEANUP, expired
+    from .models import BackupRequest
+
+    now = timezone.now()
+    groups = []
+    for category in BackupRequest.CATEGORIES:
+        requests = (
+            BackupRequest.objects.filter(category=category)
+            .only("requested_at", "status", "verified_at")
+            .order_by("-requested_at", "-pk")
+        )
+        latest = requests.first()
+        ttl = None if category == "monthly" else LIFETIME
+        if latest and ttl and latest.requested_at + ttl <= now:
+            latest.status = "expired"
+        copies = list(requests.filter(status="verified").exclude(expired(now))[:3])
+        groups.append(
+            dict(
+                category=category,
+                latest=latest,
+                available=len(copies),
+                verified=max(
+                    (row.verified_at for row in copies if row.verified_at is not None),
+                    default=None,
+                ),
+                expiry=copies[-1].requested_at + ttl if copies and ttl else None,
+                cleanup=requests.filter(PENDING_CLEANUP).exists(),
+            )
+        )
+    return render(
+        request, "activity/backups.html", {"groups": groups, "action": uuid.uuid4()}
+    )
+
+
+@no_store
+@owner_required
+@require_POST
+def back_up_now(request: HttpRequest) -> HttpResponseBase:
+    from .backup_requests import request_manual
+
+    try:
+        request_manual(uuid.UUID(request.POST.get("action", "")))
+    except ValueError:
+        return HttpResponseBadRequest("Unable to request this backup.")
+    return redirect("backups")

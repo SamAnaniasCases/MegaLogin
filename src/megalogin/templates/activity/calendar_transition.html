@@ -1,0 +1,45 @@
+{% load static tz %}
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Shared schedule · MegaLogin</title>
+  <link rel="stylesheet" href="{% static 'vendor/bootstrap/bootstrap.min.css' %}">
+</head>
+<body>
+<main class="container py-5" style="max-width: 46rem">
+  <a href="{% url 'dashboard' %}">Back to dashboard</a>
+  <h1 class="h3 mt-4">Shared monthly schedule</h1>
+  {% localtime off %}
+  <p>Next batch starts {{ next.local_datetime|date:"Y-m-d H:i" }} Asia/Manila ({{ next.utc_datetime|date:"Y-m-d H:i" }} UTC). Each participating account waits its turn.</p>
+  {% if error %}<p class="alert alert-danger" role="alert">{{ error }}</p>{% endif %}
+  {% if rows %}
+    {% if backlog %}
+    <p>More than {{ backlog.missed }} dates have elapsed for {{ backlog.schedule.link.display_identifier }}. Record the oldest {{ backlog.missed }} periods for this account, then review the updated dates. Individual schedules stay on hold until you confirm the shared schedule. No sign-ins will run.</p>
+    {% else %}
+    <p>Confirmation replaces these individual schedules. Until then they cannot run. An expired date is recorded as missed. A previous attempt or missed period moves that account to the next month.</p>
+    {% endif %}
+    {% for row in rows %}
+      <section class="border-top py-3">
+        <h2 class="h6">{{ row.schedule.link.display_identifier }}</h2>
+        <p>Previous schedule · day {{ row.schedule.preferred_day }} at 09:00 {{ row.schedule.time_zone }}{% if row.schedule.next_due_at %}, due {{ row.schedule.next_due_at|date:"Y-m-d H:i" }} UTC{% endif %}</p>
+        {% if row.blocked %}<p role="alert">Resolve outstanding work or eligibility before conversion.</p>
+        {% elif row.more_elapsed %}<p>More than {{ row.missed }} elapsed periods. Review the remaining dates before conversion.</p>
+        {% elif row.first %}<p>First shared start · {{ row.first|date:"Y-m-d H:i" }} Asia/Manila. Elapsed periods to reconcile · {{ row.missed }}</p>
+        {% else %}<p>Participation stays off.</p>{% endif %}
+      </section>
+    {% endfor %}
+    {% if not blocked %}
+    <form method="post">
+      {% csrf_token %}
+      <input type="hidden" name="confirmation" value="{{ confirmation }}">
+      <button class="btn btn-primary">{% if backlog %}Record {{ backlog.missed }} missed periods{% else %}Confirm shared schedule{% endif %}</button>
+    </form>
+    {% endif %}
+  {% else %}<p>No individual schedules awaiting conversion.</p>{% endif %}
+  {% endlocaltime %}
+  <p class="mt-4 text-body-secondary">Simulation only. Live activity and inactivity credit remain unverified.</p>
+</main>
+</body>
+</html>

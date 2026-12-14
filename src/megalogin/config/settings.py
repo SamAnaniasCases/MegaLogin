@@ -105,3 +105,5 @@ def _parse_fail_closed_bool(name: str) -> bool:
 
 MEGA_LIVE_ENABLED: bool = _parse_fail_closed_bool("MEGA_LIVE_ENABLED")
 MEGA_SCHEDULING_ENABLED: bool = _parse_fail_closed_bool("MEGA_SCHEDULING_ENABLED")
+
+BACKUP_PUBLIC_KEY = os.environ.get("BACKUP_PUBLIC_KEY", "")

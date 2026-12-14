@@ -52,7 +52,7 @@ MEGA_STATUS_MESSAGES: dict[str, str] = {
         "Simulated monthly schedule enabled (MEGA_MODE=simulated, zero live MEGA calls). "
         "Live MEGA execution remains off pending policy confirmation (V-03)."
     ),
-    "schedule_disabled": "Monthly schedule paused. Preferred day and time zone were kept, and the next planned run was cleared.",
+    "schedule_disabled": "Monthly schedule paused. The next planned run was cleared.",
     "manual_test_queued": (
         "Manual test requested. Run the manual test worker (run_manual_mega_tests) "
         "to check sign-in and immediate sign-out without changing your monthly schedule."
@@ -463,10 +463,10 @@ def _build_schedule_display(
     if schedule is None:
         summary_label = "Not configured"
         if is_currently_verified:
-            detail_text = "No monthly day or IANA time zone saved yet."
+            detail_text = "No participation saved for the 23rd at 01:00 Asia/Manila."
         else:
             detail_text = (
-                "No monthly day or IANA time zone saved yet. "
+                "No participation saved for the 23rd at 01:00 Asia/Manila. "
                 "Simulated scheduling stays off until verification is confirmed."
             )
         return (
@@ -478,7 +478,18 @@ def _build_schedule_display(
             "None yet",
         )
 
-    if schedule.is_enabled and schedule.next_due_at is not None:
+    if schedule.calendar_id is None:
+        schedule_enabled = can_enable_schedule = False
+        summary_label = "Awaiting confirmation"
+        detail_text = "Review the shared schedule before this account can run."
+        if schedule.is_enabled and schedule.next_due_at:
+            local_due, utc_due = format_schedule_instant(
+                schedule.next_due_at, schedule.time_zone
+            )
+            detail_text += f" Previous plan (on hold) · {schedule.time_zone} · {local_due} · {utc_due}"
+        else:
+            detail_text += " Next planned run: unavailable while paused."
+    elif schedule.is_enabled and schedule.next_due_at is not None:
         local_due, utc_due = format_schedule_instant(
             schedule.next_due_at,
             schedule.time_zone,
@@ -489,14 +500,14 @@ def _build_schedule_display(
             else "Scheduled (simulated)"
         )
         detail_text = (
-            f"Preferred day {schedule.preferred_day} · {schedule.time_zone} · "
+            f"Shared day {schedule.preferred_day} · {schedule.time_zone} · "
             f"Next planned run: {local_due} · {utc_due} · "
             f"Period {schedule.effective_local_period}"
         )
     else:
         summary_label = "Paused — next run unavailable"
         detail_text = (
-            f"Preferred day {schedule.preferred_day} · {schedule.time_zone} · "
+            f"Shared day {schedule.preferred_day} · {schedule.time_zone} · "
             "Next planned run: unavailable while paused"
         )
 

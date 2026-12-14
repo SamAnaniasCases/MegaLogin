@@ -10,6 +10,7 @@ from django.db import IntegrityError, transaction
 from django.utils import timezone
 
 from megalogin.accounts.models import Owner
+from megalogin.activity.backup_requests import changed
 from megalogin.activity.history import owner_activity_links, retained_attempts
 from megalogin.activity.models import Execution, Schedule
 from megalogin.mega.crypto import (
@@ -263,6 +264,8 @@ def create_mega_link(
             ciphertext=ciphertext,
         )
 
+        changed()
+
     logger.info(
         "event=mega_link_created owner_id=%s link_id=%s credential_version=%s key_version=%s",
         owner.pk,
@@ -360,16 +363,23 @@ def update_mega_link_credentials(
             ]
         )
 
-        MegaCredential.objects.update_or_create(
-            link=link,
-            defaults={
-                "credential_kind": MegaCredential.KIND_PASSWORD,
-                "credential_version": next_version,
-                "key_version": key_version,
-                "ciphertext": ciphertext,
-                "created_at": now,
-            },
-        )
+        # The locked parent serializes replacement. The web role cannot read ciphertext.
+        if not MegaCredential.objects.filter(link=link).update(
+            credential_kind=MegaCredential.KIND_PASSWORD,
+            credential_version=next_version,
+            key_version=key_version,
+            ciphertext=ciphertext,
+            created_at=now,
+        ):
+            MegaCredential.objects.create(
+                link=link,
+                credential_kind=MegaCredential.KIND_PASSWORD,
+                credential_version=next_version,
+                key_version=key_version,
+                ciphertext=ciphertext,
+            )
+
+        changed()
 
     for attempt_id, credential_version in cancelled_attempts:
         logger.info(
@@ -448,6 +458,8 @@ def remove_mega_link(owner: Owner, *, link_id: uuid.UUID) -> None:
 
         MegaCredential.objects.filter(link=link).delete()
         link.delete()
+
+        changed()
 
     for attempt_id, credential_version in cancelled_attempts:
         logger.info(

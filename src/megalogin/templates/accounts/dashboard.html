@@ -36,11 +36,17 @@
         {{ manual_test_error }}
       </div>
     {% endif %}
+    <section class="border rounded p-3 mb-3" aria-labelledby="batch-title">
+      <h2 id="batch-title" class="h5">Monthly batch</h2>
+      <p>Every 23rd at 01:00 Asia/Manila. Participating accounts run one at a time in the background.</p>
+      <a href="{% url 'calendar_transition' %}">Review shared schedule</a>
+    </section>
     <p>Live automation is disabled. For now, sign in to MEGA manually.</p>
     <p class="small text-body-secondary">MegaLogin shows only what it observed in simulated mode (MEGA_MODE=simulated). Live MEGA remains disabled in Phase 5. These records do not prove MEGA inactivity credit or file retention.</p>
     <p class="small">Keep a separate sign-in reminder. Local notice capture does not confirm receipt or resolve a scheduled issue.</p>
     <div class="d-flex flex-wrap align-items-center gap-2 mt-4">
       <a class="btn btn-outline-primary" href="{% url 'activity_history' %}">All activity</a>
+      <a class="btn btn-outline-primary" href="{% url 'backups' %}">Backups</a>
       <a class="btn btn-outline-secondary" href="{% url 'password_change' %}">Change password</a>
       <form method="post" action="{% url 'logout' %}" class="m-0">
         {% csrf_token %}

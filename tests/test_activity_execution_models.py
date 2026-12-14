@@ -501,7 +501,7 @@ def test_schedule_preview_save_enable_detect_existing_scheduled_execution():
     )
     assert enabled_sched.effective_local_period == "2026-05"
     assert enabled_sched.next_due_at == datetime(
-        2026, 5, 20, 9, 0, tzinfo=dt_timezone.utc
+        2026, 5, 22, 17, 0, tzinfo=dt_timezone.utc
     )
 
     # save_mega_link_schedule with enable=True also rolls to next month when Execution exists
@@ -528,7 +528,7 @@ def test_schedule_preview_save_enable_detect_existing_scheduled_execution():
     )
     assert saved_enabled.effective_local_period == "2026-05"
     assert saved_enabled.next_due_at == datetime(
-        2026, 5, 20, 9, 0, tzinfo=dt_timezone.utc
+        2026, 5, 22, 17, 0, tzinfo=dt_timezone.utc
     )
 
     # A manual_test Execution does NOT block current month scheduling

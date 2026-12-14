@@ -190,8 +190,8 @@ def _configure_and_enable_schedule(
     page.wait_for_url(
         re.compile(rf"^{re.escape(origin)}/mega/links/[0-9a-f-]+/schedule/$")
     )
-    page.get_by_label("Preferred day of month (1-31)").fill(str(preferred_day))
-    page.get_by_label("Time zone (IANA)").select_option(time_zone)
+    expect(page.get_by_label("Preferred day of month (1-31)")).to_have_count(0)
+    expect(page.get_by_label("Time zone (IANA)")).to_have_count(0)
     page.get_by_role("button", name="Preview schedule").click()
     expect(page.locator("#schedule-preview")).to_be_visible()
     page.get_by_label("Enable simulated monthly schedule now").check()
@@ -298,7 +298,7 @@ def test_owner_manual_mega_test_journey_in_chromium(live_server, settings):
             origin,
             alpha_card,
             preferred_day=15,
-            time_zone="America/New_York",
+            time_zone="Asia/Manila",
         )
 
         alpha_card = page.locator("article.card", has_text=ALPHA_MEGA_EMAIL)
@@ -315,7 +315,7 @@ def test_owner_manual_mega_test_journey_in_chromium(live_server, settings):
         link_b_id = _get_link_id(BETA_MEGA_EMAIL)
         link_c_id = _get_link_id(GAMMA_MEGA_EMAIL)
         first_local_a, first_utc_a = format_schedule_instant(
-            link_a_first_due, "America/New_York"
+            link_a_first_due, "Asia/Manila"
         )
         alpha_sched_initial_text = _dd_for(alpha_card, "Monthly schedule").inner_text()
         assert first_local_a in alpha_sched_initial_text
@@ -461,10 +461,10 @@ def test_owner_manual_mega_test_journey_in_chromium(live_server, settings):
         assert link_a_second_due > link_a_first_due
         assert link_a_second_period != link_a_first_period
         last_local_a, last_utc_a = format_schedule_instant(
-            link_a_first_due, "America/New_York"
+            link_a_first_due, "Asia/Manila"
         )
         next_local_a, next_utc_a = format_schedule_instant(
-            link_a_second_due, "America/New_York"
+            link_a_second_due, "Asia/Manila"
         )
 
         page.goto(f"{origin}/dashboard/")
