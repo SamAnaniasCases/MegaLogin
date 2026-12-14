@@ -104,6 +104,7 @@ def activity_history_view(request: HttpRequest) -> HttpResponseBase:
         return missing
     if link_id and str(link_id) != raw_id.lower():
         return missing
+    now = history.read_now()
     try:
         page = history.activity_page(
             _require_owner(),
@@ -111,19 +112,21 @@ def activity_history_view(request: HttpRequest) -> HttpResponseBase:
             kind=kind,
             attention=attention,
             cursor=filters.get("cursor"),
-            now_utc=history.read_now(),
+            now_utc=now,
         )
     except MegaLink.DoesNotExist:
         return missing
     except ValueError:
         return bad_request
-    rows = dashboard_rows_for_links([summary.link for summary in page.summaries])
+    rows = dashboard_rows_for_links(
+        [summary.link for summary in page.summaries], now_utc=now
+    )
     return render(
         request,
         "activity/history.html",
         {
             "page": page,
-            "current_entries": build_link_entries(rows),
+            "current_entries": build_link_entries(rows, now_utc=now),
             "selected_link": link_id,
             "kind": kind,
             "attention": attention,
@@ -502,7 +505,9 @@ def link_manual_test_view(
     """Queue a simulated manual sign-in/sign-out test for one linked MEGA account."""
     owner = _require_owner()
     try:
-        request_manual_mega_test(owner, link_id=link_id)
+        request_manual_mega_test(
+            owner, link_id=link_id, retry_proof=request.POST.get("retry_proof")
+        )
     except MegaLinkNotFoundError as exc:
         raise Http404("Linked MEGA account was not found.") from exc
     except (

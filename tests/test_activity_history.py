@@ -214,7 +214,8 @@ def test_constant_queries(owner, count, django_assert_max_num_queries):
 
     def inspect(execute, sql, params, many, context):
         assert "ciphertext" not in sql.lower()
-        assert "claim_token" not in sql.lower()
+        # Expiry checks nullity in PostgreSQL without returning the token.
+        assert "claim_token" not in sql.lower().replace('"claim_token" is null', "")
         if "UNION ALL" in sql:
             assert "LIMIT 26" in sql
         return execute(sql, params, many, context)

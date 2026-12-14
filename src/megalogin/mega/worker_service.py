@@ -14,6 +14,7 @@ from django.utils import timezone
 from nacl.exceptions import CryptoError
 
 from megalogin.activity.backup_requests import changed
+from megalogin.activity.deadlines import UNCLAIMED, expire_locked_request
 from megalogin.activity.services import suspend_schedule_for_locked_link
 from megalogin.mega.crypto import (
     CredentialEnvelopeBindingError,
@@ -159,9 +160,7 @@ def _claim_next_queued_attempt(
     skipped_attempt_ids: set[uuid.UUID] = set()
 
     while True:
-        candidate_qs = MegaVerificationAttempt.objects.filter(
-            status=MegaVerificationAttempt.STATUS_QUEUED
-        )
+        candidate_qs = MegaVerificationAttempt.objects.filter(UNCLAIMED)
         if link_id is not None:
             candidate_qs = candidate_qs.filter(link_id=link_id)
         if skipped_attempt_ids:
@@ -195,9 +194,9 @@ def _claim_next_queued_attempt(
                 attempt = (
                     MegaVerificationAttempt.objects.select_for_update(skip_locked=True)
                     .filter(
+                        UNCLAIMED,
                         pk=cand_attempt_id,
                         link=link,
-                        status=MegaVerificationAttempt.STATUS_QUEUED,
                     )
                     .first()
                 )
@@ -206,7 +205,12 @@ def _claim_next_queued_attempt(
                     continue
 
                 cred = MegaCredential.objects.filter(link=link).first()
+                if before_claim:
+                    before_claim()
                 now = timezone.now()
+                if expire_locked_request(attempt, now):
+                    changed()
+                    continue
                 if (
                     attempt.credential_version != link.current_credential_version
                     or cred is None
@@ -231,8 +235,6 @@ def _claim_next_queued_attempt(
                         attempt.credential_version,
                     )
                 else:
-                    if before_claim:
-                        before_claim()
                     claim_token = uuid.uuid4()
                     attempt.status = MegaVerificationAttempt.STATUS_RUNNING
                     attempt.claim_token = claim_token

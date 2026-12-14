@@ -250,10 +250,12 @@ def test_prune_reconciles_before_expiry_and_skips_active_work(owner):
     assert Notice.objects.filter(pk=notice.pk, status="pending").exists()
     assert _prune(NOW + CLAIM_TIMEOUT) == {"reconciled_stale": 1, "pruned": 1}
     assert not Notice.objects.filter(pk=notice.pk).exists()
-    assert {e.id for e in _page(owner, link).entries if e.observed_at == EXPIRED} == {
-        queued.pk,
-        running.pk,
-    }
+    assert [(e.id, e.observed_at, e.badge) for e in _page(owner, link).entries] == [
+        (queued.pk, EXPIRED + timedelta(seconds=900), "Expired"),
+        (running.pk, EXPIRED, "Running"),
+    ]
+    assert MegaVerificationAttempt.objects.get(pk=queued.pk).status == "queued"
+    assert Execution.objects.get(pk=running.pk).status == "running"
 
 
 def test_active_work_remains_visible_across_simulated_clocks(owner):
@@ -272,7 +274,7 @@ def test_active_work_remains_visible_across_simulated_clocks(owner):
         claimed_at=EXPIRED,
         claim_token=uuid4(),
     )
-    Execution.objects.create(
+    completed = Execution.objects.create(
         link=manual,
         kind="manual_test",
         credential_version=1,
@@ -283,7 +285,7 @@ def test_active_work_remains_visible_across_simulated_clocks(owner):
         link=manual, kind="manual_test", credential_version=1
     )
     Execution.objects.filter(pk=queued.pk).update(created_at=EXPIRED)
-    MegaVerificationAttempt.objects.create(
+    verified = MegaVerificationAttempt.objects.create(
         link=verifying, credential_version=1, status="completed", finished_at=NOW
     )
     attempt = MegaVerificationAttempt.objects.create(
@@ -297,9 +299,30 @@ def test_active_work_remains_visible_across_simulated_clocks(owner):
         == latest_scheduled_executions_by_link_id(ids)[scheduled.pk]
         == active
     )
+    assert tests[manual.pk] == completed
+    assert (verifying, verified, None) in list_owner_mega_links_for_dashboard(owner)
+    for link, request in [(manual, queued), (verifying, attempt)]:
+        entries = _page(owner, link).entries
+        assert [e.observed_at for e in entries] == [
+            NOW,
+            EXPIRED + timedelta(seconds=900),
+        ]
+        assert entries[1].id == request.pk and entries[1].badge == "Expired"
+        request.refresh_from_db()
+        assert request.status == "queued"
+
+    future = NOW + timedelta(days=1)
+    fresh = NOW - timedelta(seconds=899)
+    Execution.objects.filter(pk=completed.pk).update(finished_at=future)
+    MegaVerificationAttempt.objects.filter(pk=verified.pk).update(finished_at=future)
+    Execution.objects.filter(pk=queued.pk).update(created_at=fresh)
+    MegaVerificationAttempt.objects.filter(pk=attempt.pk).update(requested_at=fresh)
+    runs, tests = latest_executions_by_link_id(ids)
+    assert runs[scheduled.pk] == active
     assert tests[manual.pk] == queued
     assert (verifying, attempt, None) in list_owner_mega_links_for_dashboard(owner)
-    assert [e.observed_at for e in _page(owner, manual).entries] == [NOW, EXPIRED]
+    for link in (manual, verifying):
+        assert [e.observed_at for e in _page(owner, link).entries] == [future, fresh]
 
 
 def test_prune_repeated_bounded_passes(owner, settings):

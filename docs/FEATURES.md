@@ -39,7 +39,7 @@ Treat policy eligibility, credential verification, automation state, and run out
 
 ## F-03 · MEGA account verification
 
-**Hosted design, 14 December 2026 · pending implementation.** Verification requests still queued 15 minutes after submission expire without attempting either stage. Show the expiry and allow a new owner request. Preserve existing verification evidence and any running claim. See [manual work deadlines](superpowers/specs/2026-12-14-hosting-architecture-design.md#owner-decision-on-manual-work).
+**Local verification deadline.** A verification request that has never been claimed expires exactly 15 minutes after submission. The dashboard and history use server time to show **Request expired before it started**, the expiry timestamp and both stages as **Not attempted**, even while the worker sleeps. Viewing the page leaves the queue untouched. The owner can submit a fresh request. Previous verification evidence and running claims remain intact. See [manual work deadlines](superpowers/specs/2026-12-14-hosting-architecture-design.md#owner-decision-on-manual-work).
 
 - **Purpose and description.** Check that MEGA accepts the current credentials for the intended account before the owner can enable automation.
 - **Owner interactions.** Start verification or reverification and review the result and any action required.
@@ -65,7 +65,7 @@ Treat policy eligibility, credential verification, automation state, and run out
 
 ## F-05 · Manual sign-in and sign-out test
 
-**Hosted design, 14 December 2026 · pending implementation.** A queued manual test has the [same 15-minute deadline](superpowers/specs/2026-12-14-hosting-architecture-design.md#owner-decision-on-manual-work). Show when it expired, let the owner retry, and release it from blocking scheduled work. Expiry leaves the monthly date, history of scheduled attempts and running requests intact.
+**Local manual test deadline.** The [same 15-minute deadline](superpowers/specs/2026-12-14-hosting-architecture-design.md#owner-decision-on-manual-work) applies to a never-claimed manual test. A wake retry cannot extend it. The owner can see the expiry time and submit a new test. Expiry releases the old request from blocking monthly work. It preserves eligibility, the next monthly date and pause state, and creates no missed monthly outcome. Claimed requests follow the existing interruption rules.
 
 - **Purpose and description.** Let the owner check the workflow without waiting for the scheduled date.
 - **Owner interactions.** Select **Test now** and review the separate sign-in and sign-out outcomes, including any action required.

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 import uuid
+from datetime import datetime
 from typing import cast
 
 from django.core.exceptions import ValidationError
@@ -11,6 +12,12 @@ from django.utils import timezone
 
 from megalogin.accounts.models import Owner
 from megalogin.activity.backup_requests import changed
+from megalogin.activity.deadlines import (
+    expire_locked_requests,
+    for_display,
+    is_latest_submission,
+    retry_matches,
+)
 from megalogin.activity.history import owner_activity_links, retained_attempts
 from megalogin.activity.models import Execution, Schedule
 from megalogin.mega.crypto import (
@@ -88,16 +95,19 @@ def list_owner_mega_links(owner: Owner) -> list[MegaLink]:
     return list(MegaLink.objects.filter(owner=owner).order_by("created_at", "id"))
 
 
-def _latest_attempts_by_link_id(
+def latest_attempts_by_link_id(
     links: list[MegaLink],
+    *,
+    now_utc: datetime | None = None,
 ) -> dict[uuid.UUID, MegaVerificationAttempt]:
     latest_attempts = (
-        retained_attempts()
+        retained_attempts(now_utc)
         .filter(link_id__in=[link.pk for link in links])
-        .order_by("link_id", "-active_work", "-observed_at", "-id")
+        .annotate(is_latest_submission=is_latest_submission(MegaVerificationAttempt))
+        .order_by("link_id", "-active_work", "-observed_at", "-requested_at", "-id")
         .distinct("link_id")
     )
-    return {attempt.link_id: attempt for attempt in latest_attempts}
+    return {attempt.link_id: for_display(attempt) for attempt in latest_attempts}
 
 
 def list_owner_mega_links_with_latest_verification(
@@ -107,23 +117,29 @@ def list_owner_mega_links_with_latest_verification(
     if not links:
         return []
 
-    latest_by_link_id = _latest_attempts_by_link_id(links)
+    latest_by_link_id = latest_attempts_by_link_id(links)
     return [(link, latest_by_link_id.get(link.pk)) for link in links]
 
 
 def list_owner_mega_links_for_dashboard(
     owner: Owner,
+    *,
+    now_utc: datetime | None = None,
 ) -> list[tuple[MegaLink, MegaVerificationAttempt | None, Schedule | None]]:
-    return dashboard_rows_for_links(list(owner_activity_links(owner)))
+    return dashboard_rows_for_links(
+        list(owner_activity_links(owner, now_utc=now_utc)), now_utc=now_utc
+    )
 
 
 def dashboard_rows_for_links(
     links: list[MegaLink],
+    *,
+    now_utc: datetime | None = None,
 ) -> list[tuple[MegaLink, MegaVerificationAttempt | None, Schedule | None]]:
     if not links:
         return []
 
-    latest_by_link_id = _latest_attempts_by_link_id(links)
+    latest_by_link_id = latest_attempts_by_link_id(links, now_utc=now_utc)
     rows: list[tuple[MegaLink, MegaVerificationAttempt | None, Schedule | None]] = []
     for link in links:
         schedule = cast(Schedule | None, getattr(link, "schedule", None))
@@ -142,6 +158,7 @@ def request_mega_link_verification(
     owner: Owner,
     *,
     link_id: uuid.UUID,
+    retry_proof: str | None = None,
 ) -> MegaVerificationAttempt:
     conflict_message = (
         "A verification attempt is already in progress for this account. "
@@ -154,6 +171,13 @@ def request_mega_link_verification(
         if link is None:
             raise MegaLinkNotFoundError("Linked MEGA account was not found.")
 
+        expire_locked_requests(link)
+        if retry_proof is not None and not retry_matches(
+            link, MegaVerificationAttempt, retry_proof
+        ):
+            raise VerificationAlreadyInProgressError(
+                "Verification changed. Review the latest result before trying again."
+            )
         if Execution.objects.filter(
             link=link,
             status__in=[
@@ -293,7 +317,6 @@ def update_mega_link_credentials(
     if not isinstance(new_password, str) or not new_password:
         raise ValueError("Enter a non-empty MEGA account password.")
 
-    now = timezone.now()
     cancelled_attempts: list[tuple[uuid.UUID, int]] = []
 
     with transaction.atomic():
@@ -323,6 +346,8 @@ def update_mega_link_credentials(
 
         # Strict global lock order: MegaLink -> Schedule -> Execution -> MegaVerificationAttempt
         suspend_schedule_for_locked_link(link, reason="credentials_updated")
+        expire_locked_requests(link, snapshot=False)
+        now = timezone.now()
         cancel_queued_executions_for_locked_link(
             link, reason="credentials_superseded", now_utc=now
         )

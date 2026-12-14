@@ -210,7 +210,9 @@ def link_verify_view(
 ) -> HttpResponseBase:
     owner = _require_owner()
     try:
-        request_mega_link_verification(owner, link_id=link_id)
+        request_mega_link_verification(
+            owner, link_id=link_id, retry_proof=request.POST.get("retry_proof")
+        )
     except MegaLinkNotFoundError as exc:
         raise Http404("Linked MEGA account was not found.") from exc
     except VerificationAlreadyInProgressError as exc:

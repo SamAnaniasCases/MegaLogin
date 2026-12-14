@@ -124,7 +124,7 @@
                             <span class="badge text-bg-{% if entry.manual_alert_level == 'danger' %}danger{% elif entry.manual_alert_level == 'warning' %}warning{% elif entry.manual_alert_level == 'success' %}success{% else %}secondary{% endif %}">{{ entry.manual_outcome_label }}</span>
                           {% endif %}
                           {% if entry.manual_timestamp_text %}
-                            <span class="text-body-secondary">(<time datetime="{{ entry.latest_manual_test.observed_at|utc|date:'c' }}">{{ entry.manual_timestamp_text }}</time>)</span>
+                            <span class="text-body-secondary">(<time datetime="{{ entry.latest_manual_test.observed_at|utc|date:'c' }}">{% if entry.manual_outcome_label == 'Expired' %}{{ entry.latest_manual_test.observed_at|utc|date:"Y-m-d H:i:s T" }}{% else %}{{ entry.manual_timestamp_text }}{% endif %}</time>)</span>
                           {% endif %}
                         </div>
                         <div class="small text-body-secondary mt-1">
@@ -164,7 +164,7 @@
                             <span class="badge text-bg-{{ entry.alert_level }}">{{ entry.verification_badge }}</span>
                           {% endif %}
                           {% if entry.attempt_timestamp %}
-                            <span class="text-body-secondary">(<time datetime="{{ entry.attempt_timestamp|utc|date:'c' }}">{{ entry.attempt_timestamp|utc|date:"Y-m-d H:i T" }}</time>)</span>
+                            <span class="text-body-secondary">(<time datetime="{{ entry.attempt_timestamp|utc|date:'c' }}">{% if entry.verification_badge == 'Expired' %}{{ entry.attempt_timestamp|utc|date:"Y-m-d H:i:s T" }}{% else %}{{ entry.attempt_timestamp|utc|date:"Y-m-d H:i T" }}{% endif %}</time>)</span>
                           {% endif %}
                         </div>
                         <div class="small text-body-secondary mt-1">
@@ -196,11 +196,13 @@
                   <div class="d-flex flex-wrap gap-2">
                     <form method="post" action="{% url 'mega_link_verify' link.pk %}" class="m-0">
                       {% csrf_token %}
+                      {% if entry.verification_retry_proof %}<input type="hidden" name="retry_proof" value="{{ entry.verification_retry_proof }}">{% endif %}
                       <button type="submit" class="btn btn-primary btn-sm"{% if entry.verify_button_disabled %} disabled{% endif %}>{{ entry.verify_button_label }}</button>
                     </form>
                     {% if entry.show_test_now_button %}
                       <form method="post" action="{% url 'mega_link_test' link.pk %}" class="m-0">
                         {% csrf_token %}
+                        {% if entry.manual_retry_proof %}<input type="hidden" name="retry_proof" value="{{ entry.manual_retry_proof }}">{% endif %}
                         <button type="submit" class="btn btn-outline-primary btn-sm"{% if entry.test_now_disabled %} disabled{% endif %}>{{ entry.test_now_button_label }}</button>
                       </form>
                     {% endif %}

@@ -76,5 +76,6 @@ Keep V-03 waived and unverified. Review any provider reply immediately. Continue
 | 14 December 2026 | [Phase 4B M1](plans/2026-12-14-phase-4b-hosted-runtime.md#progress-log) · Hosted settings, direct TLS and five local role checks passed. | M2. Actual proxy network and hosted access remain open. |
 | 14 December 2026 | [Phase 4B M2](plans/2026-12-14-phase-4b-hosted-runtime.md#progress-log) · Standalone dispatcher and bounded signed requests verified on loopback. | M3 adds durable worker receipts. M5 owns scheduled retries. |
 | 14 December 2026 | [Phase 4B M3](plans/2026-12-14-phase-4b-hosted-runtime.md#progress-log) · Private worker receipts, wake after commit and interrupted-work reconciliation passed local tests. | M4 adds the deadline for never-started requests. Hosted access remains closed. |
+| 14 December 2026 | [Phase 4B M4](plans/2026-12-14-phase-4b-hosted-runtime.md#progress-log) · Never-started owner requests expire at 900 seconds, with read-only display and protected retries. | M5 scheduled Function next. No cloud or live sign-in authorization. |
 
 When a phase changes, update its status and add a dated progress entry linking to the deliverable or validation evidence. Record blockers where they affect the timeline. Update the governing document before promoting a scope change into an active phase.

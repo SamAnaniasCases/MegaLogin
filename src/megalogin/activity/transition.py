@@ -9,6 +9,7 @@ from django.utils.crypto import constant_time_compare, salted_hmac
 
 from megalogin.accounts.models import Owner
 from megalogin.mega.models import MegaLink
+from megalogin.mega.services import latest_attempts_by_link_id
 
 from .backup_requests import changed
 from .calendar import (
@@ -18,15 +19,16 @@ from .calendar import (
     is_scheduled_day_elapsed,
     next_shared_slot,
 )
-from .models import Schedule, SharedCalendar
+from .deadlines import REQUEST_EXPIRED, expire_locked_requests
+from .models import Execution, Schedule, SharedCalendar
 from .services import (
     ScheduleRevisionConflictError,
     _ensure_simulated_scheduling_only,
     _participation_slot,
+    latest_executions_by_link_id,
 )
 from .worker_service import (
     _MAX_MISSED_PERIODS_PER_RUN,
-    _has_active_operations,
     _is_link_eligible_and_verified,
     reconcile_overdue_schedules,
 )
@@ -39,25 +41,42 @@ class TransitionRow:
     missed: int
     blocked: bool
     more_elapsed: bool
+    expired_requests: tuple[tuple[str, datetime], ...]
 
 
 def preview_transition(owner: Owner, now: datetime) -> tuple[list[TransitionRow], str]:
     rows = []
     evidence = []
-    for schedule in (
+    schedules = list(
         Schedule.objects.filter(link__owner=owner, calendar=None)
         .select_related("link")
         .order_by("link_id")
-    ):
+    )
+    scheduled, manual = latest_executions_by_link_id(
+        [schedule.link_id for schedule in schedules], now_utc=now
+    )
+    verification = latest_attempts_by_link_id(
+        [schedule.link for schedule in schedules], now_utc=now
+    )
+    for schedule in schedules:
         link = schedule.link
         due = schedule.next_due_at
         period = schedule.effective_local_period
         missed = 0
         more_elapsed = False
-        blocked = (
-            _has_active_operations(link)
-            or link.automation_state == MegaLink.AUTOMATION_IN_PROGRESS
-        )
+        blocked = link.automation_state == MegaLink.AUTOMATION_IN_PROGRESS
+        expired = []
+        for name, event in (
+            ("Manual test", manual.get(link.pk)),
+            ("Verification", verification.get(link.pk)),
+            ("Scheduled run", scheduled.get(link.pk)),
+        ):
+            if event is None:
+                continue
+            if event.status in (Execution.STATUS_QUEUED, Execution.STATUS_RUNNING):
+                blocked = True
+            elif event.failure_code == REQUEST_EXPIRED and event.finished_at:
+                expired.append((name, event.finished_at))
         first = None
         if schedule.is_enabled:
             blocked |= (
@@ -82,7 +101,11 @@ def preview_transition(owner: Owner, now: datetime) -> tuple[list[TransitionRow]
                 missed += 1
             if not more_elapsed:
                 first = slot.local_datetime
-        rows.append(TransitionRow(schedule, first, missed, blocked, more_elapsed))
+        rows.append(
+            TransitionRow(
+                schedule, first, missed, blocked, more_elapsed, tuple(expired)
+            )
+        )
         evidence.append(
             (
                 link.pk,
@@ -98,6 +121,7 @@ def preview_transition(owner: Owner, now: datetime) -> tuple[list[TransitionRow]
                 missed,
                 blocked,
                 more_elapsed,
+                expired,
             )
         )
     return rows, salted_hmac(
@@ -128,6 +152,8 @@ def confirm_transition(owner: Owner, confirmation: str) -> bool:
         raise ScheduleRevisionConflictError(
             "Review the updated dates after pending work finishes."
         )
+    for row in rows:
+        expire_locked_requests(row.schedule.link, snapshot=False)
     for row in rows:
         if row.more_elapsed:
             # One explicit page of history only. Keep every calendar inactive

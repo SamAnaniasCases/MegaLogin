@@ -49,6 +49,19 @@
     {{ entry.last_successful_run_text }}
   {% endif %}
 </dd>
+{% if history and entry.manual_outcome_label == "Expired" or history and entry.verification_badge == "Expired" %}
+  <dt class="col-sm-4">Expired requests</dt>
+  <dd class="col-sm-8">
+    {% if entry.manual_outcome_label == "Expired" %}
+      <div>Manual test · {{ entry.manual_status_label }} <time datetime="{{ entry.latest_manual_test.observed_at|utc|date:'c' }}">{{ entry.latest_manual_test.observed_at|utc|date:"Y-m-d H:i:s T" }}</time></div>
+    {% endif %}
+    {% if entry.verification_badge == "Expired" %}
+      <div>Verification · {{ entry.status_label }} <time datetime="{{ entry.attempt_timestamp|utc|date:'c' }}">{{ entry.attempt_timestamp|utc|date:"Y-m-d H:i:s T" }}</time></div>
+    {% endif %}
+    <div>Sign-in: Not attempted · Sign-out: Not attempted</div>
+    <a href="{% url 'dashboard' %}">Return to dashboard to retry</a>
+  </dd>
+{% endif %}
 {% if entry.empty_history %}
   <dt class="col-sm-4">Activity</dt>
   <dd class="col-sm-8">{{ entry.empty_history }}</dd>
