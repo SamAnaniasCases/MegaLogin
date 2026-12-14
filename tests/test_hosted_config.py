@@ -37,6 +37,8 @@ def hosted(tmp_path):
         "CREDENTIAL_PUBLIC_KEY": encoded(PrivateKey.generate().public_key),
         "CREDENTIAL_KEY_VERSION": "sim-v1",
         "BACKUP_PUBLIC_KEY": encoded(PrivateKey.generate().public_key),
+        "WAKE_QUEUED_KEY": secrets.token_hex(32),
+        "WAKE_WORKER_URL": "http://worker.railway.internal:8000",
         "PORT": "8080",
         "DJANGO_ALLOWED_HOST": "site.example.invalid",
         "DJANGO_CSRF_TRUSTED_ORIGIN": "https://site.example.invalid",
@@ -63,6 +65,8 @@ for name, value in [
     ("MEGA_MODE", "SIMULATED"), ("NOTICE_MODE", "simulated "),
     ("MEGA_LIVE_ENABLED", "0"), ("MEGA_SCHEDULING_ENABLED", ""),
     ("DJANGO_DEBUG", "true"), ("DEBUG", "1"),
+    ("WAKE_QUEUED_KEY", ""), ("WAKE_DUE_KEY", original["WAKE_QUEUED_KEY"]),
+    ("WAKE_WORKER_URL", "https://public.invalid"),
     ("PORT", "80"), ("PORT", "65536"), ("PORT", "8_080"),
     ("POSTGRES_HOST", "ep-test-Pooler.example.invalid"),
     ("POSTGRES_HOST", "ep-test-pooler.example.invalid"),
@@ -135,9 +139,12 @@ def test_isolated_hosted_roles(hosted, role):
     hosted["POSTGRES_USER"] = "phase4_" + role
     for name in ("CREDENTIAL_PUBLIC_KEY", "CREDENTIAL_KEY_VERSION", "PORT"):
         del hosted[name]
+    del hosted["WAKE_WORKER_URL"]
     if role == "worker":
+        hosted["WAKE_DUE_KEY"] = secrets.token_hex(32)
         hosted["CREDENTIAL_PRIVATE_KEY"] = encoded(PrivateKey.generate())
     else:
+        del hosted["WAKE_QUEUED_KEY"]
         del hosted["BACKUP_PUBLIC_KEY"]
     run_isolated(
         hosted,
@@ -160,6 +167,8 @@ def test_serving_roles_reject_alternate_database_credentials(hosted, role):
     if role == "worker":
         hosted["DJANGO_SETTINGS_MODULE"] += "_worker"
         hosted["POSTGRES_USER"] = "phase4_worker"
+        del hosted["WAKE_WORKER_URL"]
+        hosted["WAKE_DUE_KEY"] = secrets.token_hex(32)
         del hosted["CREDENTIAL_PUBLIC_KEY"]
         hosted["CREDENTIAL_PRIVATE_KEY"] = encoded(PrivateKey.generate())
     run_isolated(
@@ -187,6 +196,8 @@ for name in (
 def test_worker_rejects_private_material_as_backup_public_key(hosted):
     hosted["POSTGRES_USER"] = "phase4_worker"
     del hosted["CREDENTIAL_PUBLIC_KEY"]
+    del hosted["WAKE_WORKER_URL"]
+    hosted["WAKE_DUE_KEY"] = secrets.token_hex(32)
     hosted["CREDENTIAL_PRIVATE_KEY"] = hosted["BACKUP_PUBLIC_KEY"] = encoded(
         PrivateKey.generate()
     )

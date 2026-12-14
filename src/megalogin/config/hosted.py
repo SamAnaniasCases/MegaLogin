@@ -34,6 +34,7 @@ MIDDLEWARE = [
 ]
 WHITENOISE_USE_FINDERS = True
 WHITENOISE_AUTOREFRESH = False
+HOSTED_WAKES = True
 LOGGING = configure_hosted_runtime()
 
 

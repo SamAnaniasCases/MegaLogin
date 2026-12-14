@@ -42,6 +42,32 @@ get("/login/",400,**{"X-Forwarded-Proto":"https,http"})
 get("/probe-canary",404,Authorization="probe-canary")
 """
 
+WORKER_PROBE = """
+import http.client, secrets, time
+from megalogin.runtime.wake import Hop, signed_headers
+
+def request(method, path, headers, status, body):
+    conn = http.client.HTTPConnection("127.0.0.1", 8000, timeout=10)
+    try:
+        conn.request(method, path, body=b"", headers=headers)
+        response = conn.getresponse()
+        assert response.status == status and response.read() == body
+    finally:
+        conn.close()
+
+for _ in range(450):
+    try:
+        request("GET", "/login/", {}, 403, b"")
+        break
+    except ConnectionRefusedError:
+        time.sleep(0.1)
+else:
+    raise RuntimeError
+event = secrets.token_hex(16)
+for hop in (Hop.QUEUED, Hop.DUE, Hop.DUE):
+    request("POST", hop.path, signed_headers(hop, event), 202, b"1")
+"""
+
 ROLE_PROBE = """
 from django.conf import settings
 from django.db import connection, DatabaseError
@@ -56,12 +82,21 @@ denied = {
     "migration": ["CREATE ROLE disallowed_role"],
 }[role]
 if role != "migration":
+    if role != "worker":
+        denied.extend(["SELECT * FROM activity_workerwake", "DELETE FROM activity_workerwake WHERE false"])
     denied.extend(["CREATE TABLE public.forbidden(id integer)", "SET ROLE phase4_migration"])
 with connection.cursor() as cur:
     cur.execute("SELECT current_user, ssl, current_setting('server_version_num')::integer / 10000 FROM pg_stat_ssl WHERE pid = pg_backend_pid()")
     assert cur.fetchone() == ("phase4_" + role, True, 17)
     if role == "worker":
         cur.execute("SELECT ciphertext FROM mega_megacredential LIMIT 0")
+        cur.execute("SELECT current_setting('lock_timeout'), current_setting('statement_timeout')")
+        assert cur.fetchone() == ("2s", "15s")
+        cur.execute("INSERT INTO activity_workerwake(id, scope, event_id, generation, pending_at) VALUES (gen_random_uuid(), 'queued', replace(gen_random_uuid()::text, '-', ''), 1, now())")
+        cur.execute("UPDATE activity_workerwake SET generation = generation + 1 WHERE completed_at IS NULL")
+        cur.execute("UPDATE activity_workerwake SET completed_at = now() WHERE scope = 'queued'")
+        cur.execute("DELETE FROM activity_workerwake WHERE completed_at IS NOT NULL")
+        assert cur.rowcount == 1
     for statement in denied:
         try:
             cur.execute(statement)
@@ -128,6 +163,9 @@ def main(image):
         BACKUP_PUBLIC_KEY=encode(PrivateKey.generate().public_key),
         CREDENTIAL_KEY_VERSION="local-v1",
         LOCAL_PG_CA="/tmp/ca.crt",
+        WAKE_QUEUED_KEY=secrets.token_hex(32),
+        WAKE_DUE_KEY=secrets.token_hex(32),
+        WAKE_WORKER_URL="http://worker.railway.internal:8000",
         PORT="8080",
         LOCAL_BACKUP_DIR="/copies",
     )
@@ -182,7 +220,10 @@ def main(image):
                         "POSTGRES_SSLROOTCERT",
                     ]
                 )
+                if role == "worker":
+                    extra.extend(["WAKE_DUE_KEY", "WAKE_QUEUED_KEY"])
                 if role == "web":
+                    extra.extend(["WAKE_QUEUED_KEY", "WAKE_WORKER_URL"])
                     extra.extend(
                         [
                             "DJANGO_ALLOWED_HOST",
@@ -376,6 +417,37 @@ assert BackupRequest.objects.filter(status='pending').count()==2""",
                 )
                 docker("rm", web)
             manage("worker", "check")
+            run(
+                "worker",
+                "gunicorn",
+                "--config=python:megalogin.runtime.worker_hooks",
+                "megalogin.runtime.worker:application",
+                background=True,
+            )
+            try:
+                docker("exec", web, "python", "-c", WORKER_PROBE)
+                for _ in range(50):
+                    if (
+                        sql(
+                            "SELECT count(*) = 2 AND count(completed_at) = 2 "
+                            "AND NOT EXISTS (SELECT 1 FROM pg_stat_activity WHERE usename='phase4_worker') "
+                            "FROM activity_workerwake;"
+                        )
+                        == "t"
+                    ):
+                        break
+                    time.sleep(0.2)
+                else:
+                    raise RuntimeError(
+                        "Worker did not finish and close its connections"
+                    )
+                print("Private listener accepted both scopes and coalesced a replay")
+            finally:
+                docker("stop", "--time", "35", web)
+                status = docker("inspect", "--format", "{{.State.ExitCode}}", web)
+                docker("rm", web)
+                assert status == "0"
+            no_sessions()
             for name in [
                 "run_scheduled_mega_runs",
                 "run_manual_mega_tests",

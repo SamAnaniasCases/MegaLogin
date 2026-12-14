@@ -1,5 +1,6 @@
 """Short, durable claims for simulated owner notices. No external transport."""
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
@@ -199,6 +200,7 @@ def deliver_due_notices(
     limit: int = MAX_BATCH,
     link_id: UUID | None = None,
     scenario: str = "captured",
+    before_claim: Callable[[], None] | None = None,
 ) -> DeliverySummary:
     """Never resend an ambiguous attempt, including abandoned committed claims."""
     if not isinstance(now_utc, datetime) or timezone.is_naive(now_utc):
@@ -215,6 +217,8 @@ def deliver_due_notices(
         processed=0, captured=0, failed=0, unconfirmed=0, reconciled_stale=recovered
     )
     for _ in range(limit - recovered):
+        if before_claim:
+            before_claim()
         notice = _claim_next(now_utc=now, link_id=link_id)
         if notice is None:
             break

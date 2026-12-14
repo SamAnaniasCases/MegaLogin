@@ -16,6 +16,23 @@ from .models import BatchItem, Execution, MonthlyBatch, Schedule, SharedCalendar
 SCHEDULED_LOCK = 472301
 
 
+def has_unfinished_work(now: datetime) -> bool:
+    # The first wake may be after midnight, with no batch ever started.
+    # A locked link can leave an elapsed opportunity waiting for reconciliation.
+    midnight = now.astimezone(ZoneInfo(SHARED_ZONE)).replace(
+        hour=0, minute=0, second=0, microsecond=0
+    )
+    return (
+        MonthlyBatch.objects.filter(completed_at=None).exists()
+        or Schedule.objects.filter(
+            calendar__isnull=False,
+            is_enabled=True,
+            next_due_at__lt=midnight,
+            link__automation_state=MegaLink.AUTOMATION_SCHEDULED,
+        ).exists()
+    )
+
+
 @transaction.atomic
 def start_batch(now: datetime, link_id: UUID | None) -> MonthlyBatch | None:
     local = now.astimezone(ZoneInfo(SHARED_ZONE))

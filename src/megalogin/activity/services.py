@@ -30,6 +30,7 @@ from megalogin.activity.models import Execution, Schedule, SharedCalendar
 from megalogin.mega.models import MegaLink, MegaVerificationAttempt
 from megalogin.mega.provider import LiveMegaDisabledError
 from megalogin.mega.services import MegaLinkError, MegaLinkNotFoundError
+from megalogin.runtime.hints import hint_queued_work
 
 from .backup_requests import changed
 
@@ -889,6 +890,8 @@ def request_manual_mega_test(
                     "Wait for it to finish before trying again."
                 ) from exc
             raise
+
+        hint_queued_work()
 
     logger.info(
         "event=mega_manual_test_requested owner_id=%s link_id=%s execution_id=%s credential_version=%s",

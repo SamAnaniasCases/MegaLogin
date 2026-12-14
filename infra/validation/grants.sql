@@ -8,6 +8,7 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON mega_megalink, mega_megaverificationatte
     activity_schedule, activity_execution, activity_notice TO phase4_web, phase4_worker;
 GRANT SELECT, INSERT, UPDATE ON activity_sharedcalendar TO phase4_web;
 GRANT SELECT ON activity_sharedcalendar TO phase4_worker;
+GRANT SELECT, INSERT, UPDATE (generation, completed_at), DELETE ON activity_workerwake TO phase4_worker;
 GRANT SELECT, UPDATE ON activity_batchitem TO phase4_web;
 GRANT SELECT ON activity_monthlybatch TO phase4_web;
 GRANT SELECT, INSERT, UPDATE ON activity_batchitem, activity_monthlybatch TO phase4_worker;

@@ -154,6 +154,7 @@ def reconcile_stale_verifications(*, max_age_seconds: int = 900) -> int:
 def _claim_next_queued_attempt(
     *,
     link_id: uuid.UUID | None,
+    before_claim: Callable[[], None] | None = None,
 ) -> _ClaimedAttempt | None:
     skipped_attempt_ids: set[uuid.UUID] = set()
 
@@ -230,6 +231,8 @@ def _claim_next_queued_attempt(
                         attempt.credential_version,
                     )
                 else:
+                    if before_claim:
+                        before_claim()
                     claim_token = uuid.uuid4()
                     attempt.status = MegaVerificationAttempt.STATUS_RUNNING
                     attempt.claim_token = claim_token
@@ -642,6 +645,7 @@ def process_queued_verifications(
     adapter: MegaProviderAdapter | None = None,
     link_id: uuid.UUID | None = None,
     reconcile_stale_seconds: int = 900,
+    before_claim: Callable[[], None] | None = None,
 ) -> WorkerExecutionSummary:
     _ensure_simulated_mode_only()
     resolved_adapter = get_mega_provider_adapter() if adapter is None else adapter
@@ -653,7 +657,7 @@ def process_queued_verifications(
     outcomes: list[dict[str, str]] = []
 
     while True:
-        claimed = _claim_next_queued_attempt(link_id=link_id)
+        claimed = _claim_next_queued_attempt(link_id=link_id, before_claim=before_claim)
         if claimed is None:
             break
         result = _execute_verification(

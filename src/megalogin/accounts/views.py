@@ -7,6 +7,7 @@ from datetime import timezone as dt_timezone
 from typing import Any, cast
 from zoneinfo import ZoneInfo
 
+from django.conf import settings
 from django.contrib.auth import login, logout, update_session_auth_hash
 from django.contrib.auth.base_user import AbstractBaseUser
 from django.contrib.sessions.models import Session
@@ -57,6 +58,11 @@ MEGA_STATUS_MESSAGES: dict[str, str] = {
         "Manual test requested. Run the manual test worker (run_manual_mega_tests) "
         "to check sign-in and immediate sign-out without changing your monthly schedule."
     ),
+}
+
+_HOSTED_QUEUE_MESSAGES = {
+    "verification_queued": "Verification queued. Refresh to check the result.",
+    "manual_test_queued": "Manual test queued. Refresh to check the result.",
 }
 
 _OPEN_SESSION_WARNING_MESSAGE = (
@@ -1475,9 +1481,12 @@ def build_dashboard_context(
     mega_links = [link for link, _, _ in link_rows]
     mega_link_entries = build_link_entries(link_rows)
     mega_status_key = request.GET.get("mega", "")
+    message = MEGA_STATUS_MESSAGES.get(mega_status_key)
+    if getattr(settings, "HOSTED_WAKES", False):
+        message = _HOSTED_QUEUE_MESSAGES.get(mega_status_key, message)
     return {
         "password_changed": request.GET.get("password_changed") == "1",
-        "mega_status_message": MEGA_STATUS_MESSAGES.get(mega_status_key),
+        "mega_status_message": message,
         "automation_error": automation_error,
         "verification_error": verification_error,
         "manual_test_error": manual_test_error,

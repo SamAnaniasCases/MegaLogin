@@ -18,6 +18,7 @@ from megalogin.mega.crypto import (
     encrypt_credential_envelope,
 )
 from megalogin.mega.models import MegaCredential, MegaLink, MegaVerificationAttempt
+from megalogin.runtime.hints import hint_queued_work
 
 logger = logging.getLogger("megalogin.mega.security")
 
@@ -184,6 +185,8 @@ def request_mega_link_verification(
             if _is_active_verification_integrity_error(exc):
                 raise VerificationAlreadyInProgressError(conflict_message) from exc
             raise
+
+        hint_queued_work()
 
     logger.info(
         "event=mega_verification_requested owner_id=%s link_id=%s attempt_id=%s credential_version=%s",

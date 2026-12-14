@@ -116,11 +116,31 @@ def _validate_hosted_environment(role: str) -> None:
         allowed.update({"BACKUP_PUBLIC_KEY", "CREDENTIAL_PRIVATE_KEY"})
     elif role != "migration":
         raise ImproperlyConfigured("Invalid hosted role.")
+    if role in {"web", "worker"}:
+        allowed.add("WAKE_QUEUED_KEY")
+        required = ["WAKE_QUEUED_KEY"]
+        if role == "worker":
+            allowed.add("WAKE_DUE_KEY")
+            required.append("WAKE_DUE_KEY")
+        else:
+            allowed.add("WAKE_WORKER_URL")
+            if os.getenv("WAKE_WORKER_URL") != "http://worker.railway.internal:8000":
+                raise ImproperlyConfigured("Invalid private worker destination.")
+        keys = [os.getenv(name, "") for name in required]
+        if (
+            any(not re.fullmatch("[0-9a-f]{64}", key) for key in keys)
+            or len(set(keys)) != len(keys)
+            or any(
+                key in (os.getenv("DJANGO_SECRET_KEY"), os.getenv("POSTGRES_PASSWORD"))
+                for key in keys
+            )
+        ):
+            raise ImproperlyConfigured("Require separate wake keys.")
     for name in os.environ:
         if name in allowed:
             continue
         if (
-            name.startswith(("PG", "AWS_", "S3_", "BUCKET_"))
+            name.startswith(("WAKE_", "PG", "AWS_", "S3_", "BUCKET_"))
             or {
                 "DATABASE",
                 "POSTGRES",
@@ -171,6 +191,12 @@ def hosted_database(role: str) -> dict[str, Any]:
             "sslmode": "verify-full",
             "sslrootcert": str(roots),
             "connect_timeout": 5,
+            # Bound waiting while the sole drain owns a session advisory lock.
+            **(
+                {"options": "-c lock_timeout=2s -c statement_timeout=15s"}
+                if role == "worker"
+                else {}
+            ),
         },
     }
 
