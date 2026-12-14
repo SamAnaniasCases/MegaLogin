@@ -1,0 +1,26 @@
+{
+  "name": "megalogin-functions",
+  "private": true,
+  "type": "module",
+  "allowScripts": {
+    "esbuild": true
+  },
+  "engines": {
+    "node": "24.x"
+  },
+  "scripts": {
+    "format:check": "biome format .",
+    "lint": "biome lint --error-on-warnings .",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test \"test/*.test.ts\"",
+    "test:integration": "node --test --test-name-pattern=integration \"test/*.test.ts\"",
+    "build": "esbuild scheduler/index.ts --bundle --platform=node --format=esm --target=node24 --outfile=dist/scheduler.mjs --metafile=dist/scheduler.json"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.11",
+    "@neon/config": "1.14.20",
+    "@types/node": "24.19.5",
+    "esbuild": "0.28.2",
+    "typescript": "7.0.2"
+  }
+}
