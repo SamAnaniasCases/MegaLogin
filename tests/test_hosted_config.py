@@ -1,0 +1,204 @@
+"""Fresh interpreters keep the hosted settings isolated from pytest's local Django."""
+
+import base64
+import os
+import secrets
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+from nacl.public import PrivateKey
+
+
+def encoded(key):
+    return base64.b64encode(bytes(key)).decode()
+
+
+@pytest.fixture
+def hosted(tmp_path):
+    roots = tmp_path / "roots.crt"
+    roots.touch()
+    return {
+        **{k: os.environ[k] for k in ("PATH", "SYSTEMROOT") if k in os.environ},
+        "PYTHONPATH": str(Path("src").resolve()),
+        "DJANGO_SETTINGS_MODULE": "megalogin.config.hosted",
+        "DJANGO_SECRET_KEY": secrets.token_hex(48),
+        "MEGA_MODE": "simulated",
+        "NOTICE_MODE": "simulated",
+        "MEGA_LIVE_ENABLED": "false",
+        "MEGA_SCHEDULING_ENABLED": "false",
+        "POSTGRES_HOST": "db.example.invalid",
+        "POSTGRES_PORT": "5432",
+        "POSTGRES_USER": "phase4_web",
+        "POSTGRES_PASSWORD": secrets.token_hex(32),
+        "POSTGRES_DB": "megalogin",
+        "POSTGRES_SSLROOTCERT": str(roots),
+        "CREDENTIAL_PUBLIC_KEY": encoded(PrivateKey.generate().public_key),
+        "CREDENTIAL_KEY_VERSION": "sim-v1",
+        "BACKUP_PUBLIC_KEY": encoded(PrivateKey.generate().public_key),
+        "PORT": "8080",
+        "DJANGO_ALLOWED_HOST": "site.example.invalid",
+        "DJANGO_CSRF_TRUSTED_ORIGIN": "https://site.example.invalid",
+        "TRUSTED_PROXY_CIDR": "127.0.0.1/32",
+    }
+
+
+def run_isolated(env, script):
+    result = subprocess.run(
+        [sys.executable, "-c", script], env=env, capture_output=True, timeout=30
+    )
+    assert result.returncode == 0, "Hosted runtime check failed"
+    assert not result.stderr, "Unexpected diagnostic in hosted logs"
+
+
+def test_hosted_rejects_unsafe_configuration(hosted):
+    run_isolated(
+        hosted,
+        """
+import os, runpy
+from django.core.exceptions import ImproperlyConfigured
+original = dict(os.environ)
+for name, value in [
+    ("MEGA_MODE", "SIMULATED"), ("NOTICE_MODE", "simulated "),
+    ("MEGA_LIVE_ENABLED", "0"), ("MEGA_SCHEDULING_ENABLED", ""),
+    ("DJANGO_DEBUG", "true"), ("DEBUG", "1"),
+    ("PORT", "80"), ("PORT", "65536"), ("PORT", "8_080"),
+    ("POSTGRES_HOST", "ep-test-Pooler.example.invalid"),
+    ("POSTGRES_HOST", "ep-test-pooler.example.invalid"),
+    ("POSTGRES_HOST", "db1,db2"), ("POSTGRES_HOST", "/tmp"),
+    ("POSTGRES_PORT", "-1"), ("POSTGRES_USER", "phase4_migration"),
+    ("POSTGRES_SSLROOTCERT", "relative.crt"), ("POSTGRES_DB", ""),
+    ("PGSSLMODE", "require"), ("PGOPTIONS", "probe-canary"),
+    ("POSTGRES_SSLMODE", "disable"), ("DATABASE_URL", "probe-canary"),
+    ("DATABASE_URL_UNPOOLED", "probe-canary"), ("LOCAL_PG_CA", "probe-canary"),
+    ("MIGRATION_PASSWORD", "probe-canary"), ("AWS_SECRET_ACCESS_KEY", "probe-canary"),
+    ("CREDENTIAL_PRIVATE_KEY", "probe-canary"), ("BACKUP_PRIVATE_KEY", "probe-canary"),
+    ("BACKUP_PUBLIC_KEY", original["CREDENTIAL_PUBLIC_KEY"]),
+    ("CREDENTIAL_KEY_VERSION", ""), ("DJANGO_ALLOWED_HOST", "*"),
+    ("DJANGO_ALLOWED_HOST", ".example.invalid"), ("DJANGO_ALLOWED_HOST", "a,b"),
+    ("DJANGO_CSRF_TRUSTED_ORIGIN", "http://site.example.invalid"),
+    ("DJANGO_CSRF_TRUSTED_ORIGIN", "https://other.example.invalid"),
+    ("TRUSTED_PROXY_CIDR", "0.0.0.0/0"), ("TRUSTED_PROXY_CIDR", ""),
+]:
+    os.environ[name] = value
+    try:
+        runpy.run_module("megalogin.config.hosted")
+    except ImproperlyConfigured as exc:
+        assert "probe-canary" not in str(exc)
+    else:
+        raise AssertionError(name)
+    finally:
+        os.environ.clear()
+        os.environ.update(original)
+""",
+    )
+
+
+def test_hosted_web_proxy_and_static(hosted):
+    run_isolated(
+        hosted,
+        """
+import django, logging
+django.setup()
+from django.conf import settings
+from django.test import Client
+assert not settings.DEBUG
+assert settings.SESSION_COOKIE_SECURE and settings.CSRF_COOKIE_SECURE
+assert settings.DATABASES["default"]["CONN_MAX_AGE"] == 0
+client = Client(enforce_csrf_checks=True)
+headers = dict(HTTP_HOST="site.example.invalid", HTTP_X_FORWARDED_PROTO="https")
+path = "/static/vendor/bootstrap/bootstrap.min.css"
+assert client.get(path, **headers).status_code == 200
+forwarded = dict(HTTP_X_FORWARDED_HOST="site.example.invalid", HTTP_X_FORWARDED_PORT="443")
+assert client.get(path, **headers, **forwarded).status_code == 200
+assert client.post("/login/", **headers).status_code == 403
+for invalid in [
+    dict(HTTP_HOST="other.example.invalid"), dict(REMOTE_ADDR="192.0.2.1"),
+    dict(HTTP_X_FORWARDED_PROTO="https,http"), dict(HTTP_X_FORWARDED_PROTO=""),
+    dict(HTTP_FORWARDED="proto=http"), dict(HTTP_X_FORWARDED_HOST="other.invalid"),
+    dict(HTTP_X_FORWARDED_PORT="80"),
+    dict(HTTP_X_FORWARDED_HOST="site.example.invalid,site.example.invalid"),
+    dict(HTTP_X_FORWARDED_PORT="443,443"),
+]:
+    assert client.get(path, **(headers | invalid)).status_code == 400
+assert client.get("/probe-canary", **headers).status_code == 404
+logging.getLogger("django.request").error("probe-canary")
+logging.getLogger("psycopg").error("probe-canary")
+""",
+    )
+
+
+@pytest.mark.parametrize("role", ["worker", "migration"])
+def test_isolated_hosted_roles(hosted, role):
+    hosted["DJANGO_SETTINGS_MODULE"] += "_" + role
+    hosted["POSTGRES_USER"] = "phase4_" + role
+    for name in ("CREDENTIAL_PUBLIC_KEY", "CREDENTIAL_KEY_VERSION", "PORT"):
+        del hosted[name]
+    if role == "worker":
+        hosted["CREDENTIAL_PRIVATE_KEY"] = encoded(PrivateKey.generate())
+    else:
+        del hosted["BACKUP_PUBLIC_KEY"]
+    run_isolated(
+        hosted,
+        """
+import os, django
+django.setup()
+from django.conf import settings
+db = settings.DATABASES["default"]
+assert db["USER"] == "phase4_" + settings.PROCESS_ROLE == os.environ["POSTGRES_USER"]
+assert db["HOST"] == "db.example.invalid"
+assert db["OPTIONS"]["sslmode"] == "verify-full"
+assert db["OPTIONS"]["sslrootcert"] == os.environ["POSTGRES_SSLROOTCERT"]
+assert 0 < db["OPTIONS"]["connect_timeout"] <= 5
+""",
+    )
+
+
+@pytest.mark.parametrize("role", ["web", "worker"])
+def test_serving_roles_reject_alternate_database_credentials(hosted, role):
+    if role == "worker":
+        hosted["DJANGO_SETTINGS_MODULE"] += "_worker"
+        hosted["POSTGRES_USER"] = "phase4_worker"
+        del hosted["CREDENTIAL_PUBLIC_KEY"]
+        hosted["CREDENTIAL_PRIVATE_KEY"] = encoded(PrivateKey.generate())
+    run_isolated(
+        hosted,
+        """
+import os, runpy
+from django.core.exceptions import ImproperlyConfigured
+for name in (
+    "DATABASE_PUBLIC_URL", "DATABASE_PRIVATE_URL", "POSTGRES_URL",
+    "MIGRATION_DATABASE_URL_UNPOOLED", "MIGRATION_DSN",
+):
+    os.environ[name] = "probe-canary"
+    try:
+        runpy.run_module(os.environ["DJANGO_SETTINGS_MODULE"])
+    except ImproperlyConfigured as exc:
+        assert "probe-canary" not in str(exc)
+    else:
+        raise AssertionError(name)
+    finally:
+        del os.environ[name]
+""",
+    )
+
+
+def test_worker_rejects_private_material_as_backup_public_key(hosted):
+    hosted["POSTGRES_USER"] = "phase4_worker"
+    del hosted["CREDENTIAL_PUBLIC_KEY"]
+    hosted["CREDENTIAL_PRIVATE_KEY"] = hosted["BACKUP_PUBLIC_KEY"] = encoded(
+        PrivateKey.generate()
+    )
+    run_isolated(
+        hosted,
+        """
+from django.core.exceptions import ImproperlyConfigured
+try:
+    import megalogin.config.hosted_worker
+except ImproperlyConfigured:
+    pass
+else:
+    raise AssertionError("Accepted private key as public")
+""",
+    )

@@ -115,6 +115,8 @@ Use additive migrations and exercise them against empty and representative previ
 
 ## 6. Environment configuration
 
+**Phase 4B local rehearsal.** Explicit `megalogin.config.hosted`, `hosted_worker` and `hosted_migration` settings select separate direct PostgreSQL 17 logins and require verified TLS. The web launcher validates one HTTPS host and origin, restricts the proxy peer network and serves local static files. Keep existing development and CI settings separate. The [local probe](../infra/validation/local_smoke.py) uses an isolated Docker network and ephemeral material. A future rehearsal must establish the actual proxy network and header handling before trusting that ingress.
+
 | Environment | Data and integration | Defaults |
 | --- | --- | --- |
 | Local | Local PostgreSQL or a disposable database, synthetic users, simulated MEGA, test mail sink | Debug only on localhost. Use a local untracked `.env` if needed. |

@@ -11,6 +11,76 @@ from pathlib import Path
 
 from nacl.public import PrivateKey
 
+STARTUP_PROBE = """
+import http.client, secrets, time
+
+def get(path, status, **headers):
+    conn = http.client.HTTPConnection("127.0.0.1",8080,timeout=20)
+    conn.request("GET",path,headers={"Host":"web.example.invalid","X-Forwarded-Proto":"https"} | headers)
+    response = conn.getresponse()
+    assert response.status == status
+    response.read()
+    conn.close()
+
+for _ in range(450):
+    try:
+        get("/static/vendor/bootstrap/bootstrap.min.css",200)
+        break
+    except ConnectionRefusedError:
+        time.sleep(0.1)
+else:
+    raise RuntimeError
+"""
+
+HTTP_PROBE = """
+get("/login/",200,**{"X-Forwarded-Host":"web.example.invalid","X-Forwarded-Port":"443"})
+get("/login/",400,**{"X-Forwarded-Host":"other.example.invalid"})
+get("/login/",200,Cookie="sessionid=" + secrets.token_hex(16))
+get("/login/",400,Host="probe-canary.invalid")
+get("/static/vendor/bootstrap/bootstrap.min.css",400,Host="probe-canary.invalid")
+get("/login/",400,**{"X-Forwarded-Proto":"https,http"})
+get("/probe-canary",404,Authorization="probe-canary")
+"""
+
+ROLE_PROBE = """
+from django.conf import settings
+from django.db import connection, DatabaseError
+role = settings.PROCESS_ROLE
+denied = {
+    "web": ["SELECT ciphertext FROM mega_megacredential"],
+    "worker": ["SELECT * FROM django_session", "DELETE FROM mega_megacredential WHERE false"],
+    "backup": ["SELECT ciphertext FROM mega_megacredential", "SELECT * FROM mega_megalink",
+               "UPDATE activity_backuprequest SET digest = digest WHERE false",
+               "UPDATE activity_backuprequest SET object_name = object_name WHERE false"],
+    "cleanup": ["SELECT ciphertext FROM mega_megacredential", "SELECT payload FROM activity_backuprequest"],
+    "migration": ["CREATE ROLE disallowed_role"],
+}[role]
+if role != "migration":
+    denied.extend(["CREATE TABLE public.forbidden(id integer)", "SET ROLE phase4_migration"])
+with connection.cursor() as cur:
+    cur.execute("SELECT current_user, ssl, current_setting('server_version_num')::integer / 10000 FROM pg_stat_ssl WHERE pid = pg_backend_pid()")
+    assert cur.fetchone() == ("phase4_" + role, True, 17)
+    if role == "worker":
+        cur.execute("SELECT ciphertext FROM mega_megacredential LIMIT 0")
+    for statement in denied:
+        try:
+            cur.execute(statement)
+        except DatabaseError as exc:
+            assert exc.__cause__.sqlstate == "42501"
+        else:
+            raise AssertionError("Unexpected role authority")
+"""
+
+TLS_FAILURE = """
+from django.db import connection, OperationalError
+try:
+    connection.ensure_connection()
+except OperationalError as exc:
+    assert "certificate" in str(exc).lower()
+else:
+    raise AssertionError("Expected certificate rejection")
+"""
+
 
 def docker(*args, data=None, env=None, success=True):
     result = subprocess.run(
@@ -23,26 +93,6 @@ def docker(*args, data=None, env=None, success=True):
     )
     if success != (result.returncode == 0):
         # Never echo command arguments, SQL, environment or provider diagnostics.
-        print(
-            [
-                line[:140]
-                for line in result.stderr.splitlines()
-                if line.startswith(
-                    (
-                        "ERROR:",
-                        "django.",
-                        "psycopg.",
-                        "PermissionError",
-                        "ModuleNotFoundError",
-                        "ConnectionRefusedError",
-                        "TimeoutError",
-                        "OSError",
-                        "cat:",
-                        "AssertionError",
-                    )
-                )
-            ][-3:]
-        )
         raise RuntimeError(
             f"Unexpected result from docker {args[0]} ({result.returncode})"
         )
@@ -61,6 +111,13 @@ def main(image):
     env = dict(
         os.environ,
         POSTGRES_PASSWORD=password,
+        POSTGRES_DB="megalogin",
+        POSTGRES_HOST="127.0.0.1",
+        POSTGRES_PORT="5432",
+        POSTGRES_SSLROOTCERT="/tmp/ca.crt",
+        DJANGO_ALLOWED_HOST="web.example.invalid",
+        DJANGO_CSRF_TRUSTED_ORIGIN="https://web.example.invalid",
+        TRUSTED_PROXY_CIDR="127.0.0.1/32",
         DJANGO_SECRET_KEY=secrets.token_hex(48),
         MEGA_LIVE_ENABLED="false",
         MEGA_SCHEDULING_ENABLED="false",
@@ -81,7 +138,6 @@ def main(image):
         "MEGA_SCHEDULING_ENABLED",
         "MEGA_MODE",
         "NOTICE_MODE",
-        "LOCAL_PG_CA",
     ]
     with tempfile.TemporaryDirectory() as scratch:
         ca = Path(scratch) / "ca.crt"
@@ -92,6 +148,7 @@ def main(image):
                 "-i",
                 database,
                 "psql",
+                "-At",
                 "-X",
                 "-v",
                 "ON_ERROR_STOP=1",
@@ -100,7 +157,7 @@ def main(image):
                 data=statement,
             )
 
-        def run(role, *command, background=False, success=True):
+        def run(role, *command, background=False, success=True, local=False):
             extra = {
                 "web": [
                     "CREDENTIAL_PUBLIC_KEY",
@@ -113,6 +170,26 @@ def main(image):
                 "cleanup": ["LOCAL_BACKUP_DIR"],
                 "migration": [],
             }[role]
+            if local or role in {"backup", "cleanup"}:
+                extra.append("LOCAL_PG_CA")
+            else:
+                extra.extend(
+                    [
+                        "POSTGRES_HOST",
+                        "POSTGRES_DB",
+                        "POSTGRES_PORT",
+                        "POSTGRES_USER",
+                        "POSTGRES_SSLROOTCERT",
+                    ]
+                )
+                if role == "web":
+                    extra.extend(
+                        [
+                            "DJANGO_ALLOWED_HOST",
+                            "DJANGO_CSRF_TRUSTED_ORIGIN",
+                            "TRUSTED_PROXY_CIDR",
+                        ]
+                    )
             args = ["--name", web, "-d"] if background else ["--rm", "-i"]
             for name in common + extra:
                 args.extend(["-e", name])
@@ -131,12 +208,20 @@ def main(image):
                 f"{ca}:/tmp/ca.crt:ro",
                 image,
                 *command,
-                env=env,
+                env=dict(
+                    env,
+                    POSTGRES_USER="phase4_" + role,
+                    POSTGRES_PASSWORD=passwords[role],
+                ),
                 success=success,
             )
 
-        def manage(role, name, *args, success=True):
-            module = "validation" if role == "web" else role
+        def manage(role, name, *args, success=True, local=False):
+            module = {
+                "web": "validation" if local else "hosted",
+                "worker": "hosted_worker",
+                "migration": "hosted_migration",
+            }.get(role, role)
             return run(
                 role,
                 "python",
@@ -145,6 +230,15 @@ def main(image):
                 "--settings=megalogin.config." + module,
                 *args,
                 success=success,
+                local=local,
+            )
+
+        def no_sessions():
+            assert (
+                sql(
+                    "SELECT count(*) FROM pg_stat_activity WHERE usename LIKE 'phase4_%';"
+                )
+                == "0"
             )
 
         docker(
@@ -182,8 +276,8 @@ def main(image):
                 database,
                 "sh",
                 "-ec",
-                "openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=localhost "
-                "-addext subjectAltName=IP:127.0.0.1 -keyout /tmp/server.key -out /tmp/server.crt && chmod 600 /tmp/server.key",
+                "openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=db.invalid "
+                "-addext subjectAltName=IP:127.0.0.1,DNS:db.invalid -keyout /tmp/server.key -out /tmp/server.crt && chmod 600 /tmp/server.key",
             )
             docker("cp", database + ":/tmp/server.crt", str(ca))
             sql("""ALTER SYSTEM SET ssl_cert_file='/tmp/server.crt';
@@ -197,14 +291,34 @@ SELECT pg_reload_conf();""")
             for role, value in passwords.items():
                 sql(f"CREATE ROLE phase4_{role} LOGIN PASSWORD '{value}';")
             sql("GRANT CREATE ON SCHEMA public TO phase4_migration;")
-            env["POSTGRES_PASSWORD"] = passwords["migration"]
+            print("Checking hosted startup before migrations", flush=True)
+            run(
+                "web",
+                "python",
+                "-m",
+                "megalogin.config.start_hosted_web",
+                background=True,
+            )
+            try:
+                docker("exec", web, "python", "-c", STARTUP_PROBE)
+                assert sql("SELECT to_regclass('django_migrations') IS NULL;") == "t"
+                no_sessions()
+            finally:
+                docker("stop", "--time", "35", web)
+                docker("rm", web)
+            print(
+                "No startup migration or idle session. Applying explicit migrations",
+                flush=True,
+            )
+            manage("migration", "makemigrations", "--check", "--dry-run")
             manage("migration", "migrate", "--noinput")
+            manage("migration", "migrate", "--check")
             sql(Path(__file__).with_name("grants.sql").read_text())
-            for role in ("web", "backup", "cleanup"):
-                assert "false" in sql(
-                    f"SELECT has_column_privilege('phase4_{role}','mega_megacredential','ciphertext','SELECT')::text;"
-                )
-            env["POSTGRES_PASSWORD"] = passwords["web"]
+            for role in passwords:
+                print("Checking TLS and permissions for", role, flush=True)
+                manage(role, "shell", "-c", ROLE_PROBE)
+            no_sessions()
+            manage("web", "check", "--deploy", "--fail-level", "WARNING", local=True)
             manage("web", "check", "--deploy", "--fail-level", "WARNING")
             sql(
                 "SET ROLE phase4_migration; INSERT INTO auth_user(password,username,first_name,last_name,email,is_staff,is_active,is_superuser,date_joined) VALUES ('!', 'local','','','',false,true,false,now()); INSERT INTO accounts_owner(id,user_id,created_at,updated_at) VALUES (1,1,now(),now());"
@@ -227,51 +341,33 @@ assert BackupRequest.objects.filter(status='pending').count()==2""",
             )
             print("PG17 TLS verified, replacement and restricted grants passed")
             start = time.monotonic()
-            run("web", "python", "-m", "megalogin.config.start_web", background=True)
+            run(
+                "web",
+                "python",
+                "-m",
+                "megalogin.config.start_hosted_web",
+                background=True,
+            )
             try:
                 docker(
                     "exec",
                     web,
                     "python",
                     "-c",
-                    """import http.client,time
-for _ in range(450):
-    try:
-        c=http.client.HTTPConnection('127.0.0.1',8080,timeout=2)
-        c.connect()
-        c.close()
-        break
-    except OSError:
-        time.sleep(0.1)
-for path,host,status in [('/login/','localhost',200),('/static/vendor/bootstrap/bootstrap.min.css','localhost',200),('/login/','invalid.example',400)]:
-    c=http.client.HTTPConnection('127.0.0.1',8080,timeout=20)
-    c.request('GET',path,headers={'Host':host,'X-Forwarded-Proto':'https'})
-    actual=c.getresponse().status
-    assert actual==status,(path,actual)""",
+                    STARTUP_PROBE + HTTP_PROBE,
                 )
+                no_sessions()
+                logs = subprocess.run(
+                    ["docker", "logs", web], capture_output=True, check=True
+                )
+                if b"probe-canary" in logs.stdout + logs.stderr:
+                    raise RuntimeError("Request data appeared in hosted logs")
                 print(
                     "Boot plus HTTP probes (s)",
                     round(time.monotonic() - start, 2),
                     "Peak bytes",
                     docker("exec", web, "cat", "/sys/fs/cgroup/memory.peak"),
                 )
-            except RuntimeError:
-                logs = subprocess.run(
-                    ["docker", "logs", web], capture_output=True, text=True
-                )
-                for line in logs.stderr.splitlines():
-                    if any(
-                        s in line
-                        for s in (
-                            "[INFO]",
-                            "[ERROR]",
-                            "Error:",
-                            "Exception:",
-                            "ImproperlyConfigured",
-                        )
-                    ):
-                        print(line[:135])
-                raise
             finally:
                 docker("stop", "--time", "35", web)
                 print(
@@ -279,7 +375,7 @@ for path,host,status in [('/login/','localhost',200),('/static/vendor/bootstrap/
                     docker("inspect", "--format", "{{.State.ExitCode}}", web),
                 )
                 docker("rm", web)
-            env["POSTGRES_PASSWORD"] = passwords["worker"]
+            manage("worker", "check")
             for name in [
                 "run_scheduled_mega_runs",
                 "run_manual_mega_tests",
@@ -287,14 +383,19 @@ for path,host,status in [('/login/','localhost',200),('/static/vendor/bootstrap/
                 "prune_activity_history",
             ]:
                 assert "0" in manage("worker", name)
-            env["POSTGRES_PASSWORD"] = passwords["backup"]
             assert "Verified 2" in manage("backup", "export_backups")
-            env["POSTGRES_PASSWORD"] = passwords["cleanup"]
             manage("cleanup", "prune_backups")
+            no_sessions()
             print("Worker, exporter and cleanup exited successfully")
+            env["POSTGRES_HOST"] = "localhost"
+            manage("worker", "shell", "-c", TLS_FAILURE)
+            print("Wrong hostname rejected")
+            env["POSTGRES_HOST"] = "127.0.0.1"
             ca.write_text("invalid")
+            manage("worker", "shell", "-c", TLS_FAILURE)
             manage("cleanup", "prune_backups", success=False)
-            print("Invalid CA rejected")
+            no_sessions()
+            print("Invalid CA rejected. No idle sessions")
         finally:
             docker("stop", database)
 

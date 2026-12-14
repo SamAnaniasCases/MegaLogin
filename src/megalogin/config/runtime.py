@@ -1,12 +1,24 @@
-"""Strictly local validation using the disposable database's network namespace."""
+"""Opt-in simulated runtimes. Development settings retain their loopback defaults."""
 
 import base64
 import os
+import re
+import sys
 from pathlib import Path
 from typing import Any
 
 from django.core.exceptions import ImproperlyConfigured
-from nacl.public import PrivateKey, PublicKey, SealedBox
+from django.db.backends.signals import connection_created
+from nacl.public import PublicKey, SealedBox
+
+from megalogin.mega.crypto import KEY_VERSION_PATTERN, validate_private_key_config
+
+_MODES = {
+    "MEGA_MODE": "simulated",
+    "NOTICE_MODE": "simulated",
+    "MEGA_LIVE_ENABLED": "false",
+    "MEGA_SCHEDULING_ENABLED": "false",
+}
 
 
 def validation_database(role: str) -> dict[str, Any]:
@@ -15,15 +27,7 @@ def validation_database(role: str) -> dict[str, Any]:
         role not in {"web", "worker", "backup", "cleanup", "migration"}
         or not cert.is_absolute()
         or not cert.is_file()
-        or any(
-            os.getenv(k) != v
-            for k, v in {
-                "MEGA_MODE": "simulated",
-                "NOTICE_MODE": "simulated",
-                "MEGA_LIVE_ENABLED": "false",
-                "MEGA_SCHEDULING_ENABLED": "false",
-            }.items()
-        )
+        or any(os.getenv(k) != v for k, v in _MODES.items())
     ):
         raise ImproperlyConfigured(
             "Require an isolated role, simulated modes and local CA."
@@ -54,11 +58,12 @@ def validate_keys(role: str) -> None:
                 base64.b64decode(os.environ["BACKUP_PUBLIC_KEY"], validate=True)
             )
             if role == "worker":
-                other = PrivateKey(
-                    base64.b64decode(
-                        os.environ["CREDENTIAL_PRIVATE_KEY"], validate=True
-                    )
-                ).public_key
+                private = validate_private_key_config(
+                    os.environ["CREDENTIAL_PRIVATE_KEY"]
+                )
+                if bytes(key) == bytes(private):
+                    raise ValueError
+                other = private.public_key
             else:
                 other = PublicKey(
                     base64.b64decode(os.environ["CREDENTIAL_PUBLIC_KEY"], validate=True)
@@ -68,6 +73,129 @@ def validate_keys(role: str) -> None:
             for public in (key, other):
                 SealedBox(public).encrypt(b"local-probe")
         except Exception:
-            raise ImproperlyConfigured(
-                "Require separate valid local test keys."
-            ) from None
+            raise ImproperlyConfigured("Require separate valid test keys.") from None
+
+
+def hosted_port(name: str, minimum: int = 1) -> str:
+    value = os.getenv(name, "")
+    if (
+        not re.fullmatch(r"[1-9][0-9]{0,4}", value)
+        or not minimum <= int(value) <= 65535
+    ):
+        raise ImproperlyConfigured("Invalid hosted port.")
+    return value
+
+
+def hosted_host(name: str) -> str:
+    host = os.getenv(name, "")
+    if len(host) > 253 or any(
+        not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", label)
+        for label in host.split(".")
+    ):
+        raise ImproperlyConfigured("Invalid hosted hostname.")
+    return host
+
+
+def _validate_hosted_environment(role: str) -> None:
+    allowed = {
+        "DJANGO_SECRET_KEY",
+        "POSTGRES_HOST",
+        "POSTGRES_PORT",
+        "POSTGRES_DB",
+        "POSTGRES_USER",
+        "POSTGRES_PASSWORD",
+        "POSTGRES_SSLROOTCERT",
+        "POSTGRES_SSLMODE",
+        "GPG_KEY",  # Python image's public signing fingerprint
+    }
+    if role == "web":
+        allowed.update({"BACKUP_PUBLIC_KEY", "CREDENTIAL_PUBLIC_KEY"})
+        if not KEY_VERSION_PATTERN.fullmatch(os.getenv("CREDENTIAL_KEY_VERSION", "")):
+            raise ImproperlyConfigured("Invalid key version.")
+    elif role == "worker":
+        allowed.update({"BACKUP_PUBLIC_KEY", "CREDENTIAL_PRIVATE_KEY"})
+    elif role != "migration":
+        raise ImproperlyConfigured("Invalid hosted role.")
+    for name in os.environ:
+        if name in allowed:
+            continue
+        if (
+            name.startswith(("PG", "AWS_", "S3_", "BUCKET_"))
+            or {
+                "DATABASE",
+                "POSTGRES",
+                "POSTGRESQL",
+                "DB",
+                "DSN",
+                "MIGRATION",
+            }.intersection(name.upper().split("_"))
+            or name.endswith(("_PASSWORD", "_KEY", "_SECRET", "_TOKEN"))
+            or name in {"LOCAL_PG_CA", "GUNICORN_CMD_ARGS", "FORWARDED_ALLOW_IPS"}
+        ):
+            raise ImproperlyConfigured("Unexpected hosted configuration.")
+    if (
+        any(os.getenv(k) != v for k, v in _MODES.items())
+        or any(os.getenv(k, "false") != "false" for k in ("DEBUG", "DJANGO_DEBUG"))
+        or len(os.getenv("DJANGO_SECRET_KEY", "")) < 50
+        or os.getenv("DJANGO_SECRET_KEY") == os.getenv("POSTGRES_PASSWORD")
+    ):
+        raise ImproperlyConfigured("Require isolated simulated settings.")
+    validate_keys(role)
+
+
+def hosted_database(role: str) -> dict[str, Any]:
+    _validate_hosted_environment(role)
+    host = hosted_host("POSTGRES_HOST")
+    name = os.getenv("POSTGRES_DB", "")
+    user = os.getenv("POSTGRES_USER")
+    roots = Path(os.getenv("POSTGRES_SSLROOTCERT", ""))
+    if (
+        "pooler" in host
+        or not re.fullmatch(r"[A-Za-z0-9_-]{1,63}", name)
+        or user != "phase4_" + role
+        or not os.getenv("POSTGRES_PASSWORD", "").strip()
+        or os.getenv("POSTGRES_SSLMODE", "verify-full") != "verify-full"
+        or not roots.is_absolute()
+        or not roots.is_file()
+    ):
+        raise ImproperlyConfigured("Require a direct, verified, role-bound database.")
+    return {
+        "ENGINE": "django.db.backends.postgresql",
+        "HOST": host,
+        "PORT": hosted_port("POSTGRES_PORT"),
+        "NAME": name,
+        "USER": user,
+        "PASSWORD": os.environ["POSTGRES_PASSWORD"],
+        "CONN_MAX_AGE": 0,
+        "OPTIONS": {
+            "sslmode": "verify-full",
+            "sslrootcert": str(roots),
+            "connect_timeout": 5,
+        },
+    }
+
+
+def _require_pg17(connection: Any, **kwargs: Any) -> None:
+    info = connection.connection.info
+    if (
+        info.server_version // 10000 != 17
+        or info.user != connection.settings_dict["USER"]
+    ):
+        connection.close()
+        raise ImproperlyConfigured("Require PostgreSQL 17 and the configured login.")
+
+
+def _report_failure(*args: Any) -> None:
+    # Unhandled management-command exceptions may contain SQL or connection details.
+    print("Hosted process failed.", file=sys.stderr)
+
+
+def configure_hosted_runtime() -> dict[str, Any]:
+    connection_created.connect(_require_pg17)
+    sys.excepthook = _report_failure
+    return {
+        "version": 1,
+        "disable_existing_loggers": True,
+        "handlers": {"discard": {"class": "logging.NullHandler"}},
+        "root": {"handlers": ["discard"]},
+    }

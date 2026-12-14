@@ -73,5 +73,6 @@ Keep V-03 waived and unverified. Review any provider reply immediately. Continue
 | 14 December 2026 | Prepared the [Phase 4B plan](plans/2026-12-14-phase-4b-hosted-runtime.md). Rechecked remote main, PR #10, its five CI results and 678 collected IDs. | Owner review of the plan, branch and local commit permissions. No runtime changes. |
 
 | 14 December 2026 | Approved Phase 4B local implementation on `codex/phase4b-hosted-runtime` and nine local commits. | Start M1. Hosting, delivery and live access remain gated. |
+| 14 December 2026 | [Phase 4B M1](plans/2026-12-14-phase-4b-hosted-runtime.md#progress-log) · Hosted settings, direct TLS and five local role checks passed. | M2. Actual proxy network and hosted access remain open. |
 
 When a phase changes, update its status and add a dated progress entry linking to the deliverable or validation evidence. Record blockers where they affect the timeline. Update the governing document before promoting a scope change into an active phase.
