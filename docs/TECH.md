@@ -128,6 +128,8 @@ Document environment variables with placeholders only in `.env.example`. Example
 
 ## 7. Background jobs and scheduling
 
+**Phase 4B wake contract.** The standalone dispatcher accepts only a signed empty POST to `/v1/due`. It verifies the sender, audience, time window, event ID, fresh nonce and body digest using a separate HMAC key for each hop. It forwards once per accepted request to the fixed private destination. The scheduler owns the three-attempt budget across both hops. The website separately retries queued hints. Each sender keeps one event ID across attempts at 0, 2 and 6 seconds with an eight-second overall budget. A private 202 must contain exactly one acknowledgement byte (ASCII 1) after commit. The public response is empty. Neither proves batch completion. Short-lived dispatcher caches reduce duplicate traffic. Durable processing still depends on PostgreSQL. See [wire tests](../tests/test_dispatcher.py).
+
 ```mermaid
 sequenceDiagram
     participant S as Neon Scheduled Function
