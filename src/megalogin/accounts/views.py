@@ -7,6 +7,7 @@ from datetime import timezone as dt_timezone
 from typing import Any, cast
 from zoneinfo import ZoneInfo
 
+from django.conf import settings
 from django.contrib.auth import login, logout, update_session_auth_hash
 from django.contrib.auth.base_user import AbstractBaseUser
 from django.contrib.sessions.models import Session
@@ -28,6 +29,8 @@ from megalogin.accounts.throttling import (
     is_login_throttled,
     record_login_failure,
 )
+from megalogin.activity import history
+from megalogin.activity.deadlines import REQUEST_EXPIRED, retry_proof_for
 from megalogin.activity.history import (
     ActivityEntry,
     latest_unresolved_notice,
@@ -57,6 +60,11 @@ MEGA_STATUS_MESSAGES: dict[str, str] = {
         "Manual test requested. Run the manual test worker (run_manual_mega_tests) "
         "to check sign-in and immediate sign-out without changing your monthly schedule."
     ),
+}
+
+_HOSTED_QUEUE_MESSAGES = {
+    "verification_queued": "Verification queued. Refresh to check the result.",
+    "manual_test_queued": "Manual test queued. Refresh to check the result.",
 }
 
 _OPEN_SESSION_WARNING_MESSAGE = (
@@ -374,6 +382,8 @@ class MegaLinkDisplayEntry:
     manual_stale_notice: str = ""
     manual_show_manual_mega_link: bool = False
     manual_timestamp_text: str = ""
+    manual_retry_proof: str = ""
+    verification_retry_proof: str = ""
 
 
 @dataclass(frozen=True)
@@ -762,6 +772,14 @@ def _build_verification_display(
         guidance_message = (
             f"The verification worker is checking credential version {version}."
         )
+        alert_level = "info"
+        show_manual_mega_link = False
+    elif (
+        status == MegaVerificationAttempt.STATUS_CANCELLED
+        and failure_code == REQUEST_EXPIRED
+    ):
+        status_label = display.reason
+        guidance_message = display.action
         alert_level = "info"
         show_manual_mega_link = False
     elif (
@@ -1155,6 +1173,8 @@ def _classify_manual_test_outcome(
             False,
         )
     if status == Execution.STATUS_CANCELLED:
+        if failure_code == REQUEST_EXPIRED:
+            return (display.reason, display.status, display.action, "info", False)
         return (
             "Cancelled",
             "Cancelled",
@@ -1382,6 +1402,8 @@ def build_mega_link_display_entry(
             link.automation_state, "Unknown"
         ),
         verification_badge=verif.badge,
+        manual_retry_proof=retry_proof_for(link, latest_manual_test),
+        verification_retry_proof=retry_proof_for(link, latest_attempt),
         exec_notice_label=exec_display.notice_label,
         attention=latest_unresolved_notice(link),
         empty_history=empty_history,
@@ -1442,9 +1464,11 @@ def build_mega_link_display_entry(
 
 def build_link_entries(
     link_rows: list[tuple[MegaLink, MegaVerificationAttempt | None, Schedule | None]],
+    *,
+    now_utc: datetime | None = None,
 ) -> list[MegaLinkDisplayEntry]:
     latest_execs, latest_manual_tests = latest_executions_by_link_id(
-        [link.pk for link, _, _ in link_rows]
+        [link.pk for link, _, _ in link_rows], now_utc=now_utc
     )
     return [
         build_mega_link_display_entry(
@@ -1467,17 +1491,31 @@ def build_dashboard_context(
     manual_test_error: str | None = None,
 ) -> dict[str, Any]:
     current_owner = owner if owner is not None else Owner.get_current()
+    now = history.read_now()
     link_rows = (
-        list_owner_mega_links_for_dashboard(current_owner)
+        list_owner_mega_links_for_dashboard(current_owner, now_utc=now)
         if current_owner is not None
         else []
     )
     mega_links = [link for link, _, _ in link_rows]
-    mega_link_entries = build_link_entries(link_rows)
+    mega_link_entries = build_link_entries(link_rows, now_utc=now)
     mega_status_key = request.GET.get("mega", "")
+    message = MEGA_STATUS_MESSAGES.get(mega_status_key)
+    if getattr(settings, "HOSTED_WAKES", False):
+        message = _HOSTED_QUEUE_MESSAGES.get(mega_status_key, message)
+    if mega_status_key in _HOSTED_QUEUE_MESSAGES:
+        # Refreshing the POST redirect can outlive the queued request.
+        pending = (
+            entry.latest_manual_test
+            if mega_status_key == "manual_test_queued"
+            else entry.latest_attempt
+            for entry in mega_link_entries
+        )
+        if not any(row and row.status == Execution.STATUS_QUEUED for row in pending):
+            message = None
     return {
         "password_changed": request.GET.get("password_changed") == "1",
-        "mega_status_message": MEGA_STATUS_MESSAGES.get(mega_status_key),
+        "mega_status_message": message,
         "automation_error": automation_error,
         "verification_error": verification_error,
         "manual_test_error": manual_test_error,

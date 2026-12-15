@@ -61,6 +61,7 @@ def prune(store: Storage, *, now: datetime | None = None) -> None:
 def _claim(now: datetime) -> tuple[BackupRequest, bool] | None:
     row = (
         BackupRequest.objects.select_for_update(skip_locked=True)
+        .defer("source")
         .filter(status__in=["pending", "retry", "running"], next_attempt_at__lte=now)
         .order_by("requested_at", "pk")
         .first()

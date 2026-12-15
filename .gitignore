@@ -4,3 +4,6 @@ __pycache__/
 .pytest_cache/
 .env
 .env.*
+node_modules/
+infra/neon/dist/
+.neon

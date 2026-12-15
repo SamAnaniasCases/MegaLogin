@@ -1,5 +1,6 @@
 from dataclasses import dataclass
 
+from megalogin.activity.deadlines import REQUEST_EXPIRED
 from megalogin.activity.models import Execution
 from megalogin.mega.models import MegaVerificationAttempt
 
@@ -61,6 +62,10 @@ _FAILURE_GUIDANCE = {
     ),
 }
 _CANCELLATION_GUIDANCE = {
+    REQUEST_EXPIRED: (
+        "Request expired before it started.",
+        "Submit a new request from the dashboard to try again.",
+    ),
     "claim_lost": (
         "The worker lost its claim before sign-in.",
         "Check recent activity.",
@@ -198,7 +203,10 @@ def describe_outcome(row: Execution | MegaVerificationAttempt) -> OutcomeDisplay
 
     return OutcomeDisplay(
         kind=kind,
-        status=_STATUS_LABELS.get(row.status, "Unknown"),
+        status="Expired"
+        if row.status == Execution.STATUS_CANCELLED
+        and row.failure_code == REQUEST_EXPIRED
+        else _STATUS_LABELS.get(row.status, "Unknown"),
         overall=overall,
         signin=_SIGNIN_LABELS.get(row.signin_outcome, "Unknown"),
         signout=_SIGNOUT_LABELS.get(row.signout_outcome, "Unknown"),

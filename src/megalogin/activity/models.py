@@ -10,6 +10,28 @@ from megalogin.mega.models import MegaLink
 MAX_NOTICE_ATTEMPTS = 3
 
 
+class WorkerWake(models.Model):
+    """Authenticated, committed wake receipts. An event is independent of any link."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    scope = models.CharField(max_length=6)
+    event_id = models.CharField(max_length=32)
+    generation = models.PositiveBigIntegerField(default=1)
+    pending_at = models.DateTimeField(auto_now_add=True)
+    completed_at = models.DateTimeField(null=True, db_index=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["scope", "event_id"], name="worker_wake_event"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(scope__in=["due", "queued"]),
+                name="worker_wake_scope",
+            ),
+        ]
+
+
 class SharedCalendar(models.Model):
     owner = models.OneToOneField(
         "accounts.Owner", primary_key=True, on_delete=models.CASCADE

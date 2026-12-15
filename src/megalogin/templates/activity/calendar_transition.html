@@ -24,6 +24,9 @@
       <section class="border-top py-3">
         <h2 class="h6">{{ row.schedule.link.display_identifier }}</h2>
         <p>Previous schedule · day {{ row.schedule.preferred_day }} at 09:00 {{ row.schedule.time_zone }}{% if row.schedule.next_due_at %}, due {{ row.schedule.next_due_at|date:"Y-m-d H:i" }} UTC{% endif %}</p>
+        {% for kind, deadline in row.expired_requests %}
+          <p>{{ kind }} · Request expired before it started. <time datetime="{{ deadline|utc|date:'c' }}">{{ deadline|utc|date:"Y-m-d H:i:s T" }}</time><br>Sign-in: Not attempted · Sign-out: Not attempted</p>
+        {% endfor %}
         {% if row.blocked %}<p role="alert">Resolve outstanding work or eligibility before conversion.</p>
         {% elif row.more_elapsed %}<p>More than {{ row.missed }} elapsed periods. Review the remaining dates before conversion.</p>
         {% elif row.first %}<p>First shared start · {{ row.first|date:"Y-m-d H:i" }} Asia/Manila. Elapsed periods to reconcile · {{ row.missed }}</p>

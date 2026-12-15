@@ -10,7 +10,13 @@ import pytest
 from django.contrib.auth import get_user_model
 from nacl.public import PrivateKey
 from playwright.sync_api import Locator, Page, expect, sync_playwright
-from test_activity_manual_test_journey import (
+
+from megalogin.accounts.models import Owner
+from megalogin.activity.history import PAGE_SIZE
+from megalogin.activity.models import Execution, Notice
+from megalogin.mega.models import MegaVerificationAttempt
+
+from .test_activity_manual_test_journey import (
     ALPHA_MEGA_EMAIL,
     ALPHA_MEGA_PASSWORD,
     BETA_MEGA_EMAIL,
@@ -27,11 +33,6 @@ from test_activity_manual_test_journey import (
     _link_mega_account,
     _run_worker_subprocess,
 )
-
-from megalogin.accounts.models import Owner
-from megalogin.activity.history import PAGE_SIZE
-from megalogin.activity.models import Execution, Notice
-from megalogin.mega.models import MegaVerificationAttempt
 
 A, B, C = ALPHA_MEGA_EMAIL, BETA_MEGA_EMAIL, GAMMA_MEGA_EMAIL
 pytestmark = pytest.mark.django_db(transaction=True)

@@ -1,0 +1,24 @@
+# Review only. Also apply [modes] from ../validation/hosted-environment.md.
+dockerfile = "Dockerfile"
+auto_deploy = false
+replicas = 1
+sleep = true
+restart = "never"
+start = "gunicorn --config=python:megalogin.runtime.worker_hooks megalogin.runtime.worker:application"
+ingress = "private"
+
+[env]
+DJANGO_SECRET_KEY = "<worker_DJANGO_SECRET_KEY>"
+POSTGRES_HOST = "<POSTGRES_HOST>"
+POSTGRES_PORT = "5432"
+POSTGRES_DB = "<POSTGRES_DB>"
+POSTGRES_USER = "phase4_worker"
+POSTGRES_PASSWORD = "<worker_POSTGRES_PASSWORD>"
+POSTGRES_SSLMODE = "verify-full"
+POSTGRES_SSLROOTCERT = "<POSTGRES_SSLROOTCERT>"
+CREDENTIAL_PRIVATE_KEY = "<CREDENTIAL_PRIVATE_KEY>"
+BACKUP_PUBLIC_KEY = "<BACKUP_PUBLIC_KEY>"
+WAKE_DUE_KEY = "<WAKE_DUE_KEY>"
+WAKE_QUEUED_KEY = "<WAKE_QUEUED_KEY>"
+WAKE_EXPORT_URL = "<WAKE_EXPORT_URL>"
+WAKE_EXPORT_WORKER_KEY = "<WAKE_EXPORT_WORKER_KEY>"

@@ -22,6 +22,7 @@ from django.utils.timezone import is_naive
 from django.utils.timezone import now as read_now
 
 from megalogin.accounts.models import Owner
+from megalogin.activity.deadlines import REQUEST_EXPIRED, projected_deadline
 from megalogin.activity.models import Execution, Notice, Schedule
 from megalogin.activity.outcomes import OutcomeDisplay, describe_outcome
 from megalogin.mega.models import MegaLink, MegaVerificationAttempt
@@ -53,6 +54,7 @@ _COLUMNS = (
     "credential_version",
     "kind",
     "observed_at",
+    "expired_deadline",
     "due_at",
     "effective_local_period",
     "notice_status",
@@ -126,17 +128,20 @@ def observed_attempts() -> QuerySet[MegaVerificationAttempt]:
 
 
 def _retained(now_utc: datetime | None) -> Q:
-    return ~Q(status__in=TERMINAL) | Q(observed_at__gte=history_cutoff(now_utc))
+    return Q(active_work=True) | Q(observed_at__gte=history_cutoff(now_utc))
 
 
 def retained_executions(now_utc: datetime | None = None) -> QuerySet[Execution]:
     notice = Notice.objects.filter(
         execution_id=OuterRef("pk"), channel=Notice.CHANNEL_SIMULATED
     )
+    now = now_utc or read_now()
     return (
         observed_executions()
-        .filter(_retained(now_utc))
-        .alias(active_work=_ACTIVE)
+        .annotate(expired_deadline=projected_deadline(Execution, now))
+        .annotate(observed_at=Coalesce("expired_deadline", "observed_at"))
+        .alias(active_work=_ACTIVE & Q(expired_deadline=None))
+        .filter(_retained(now))
         .defer("claim_token")
         .annotate(notice_status=Subquery(notice.values("status")[:1]))
     )
@@ -145,10 +150,13 @@ def retained_executions(now_utc: datetime | None = None) -> QuerySet[Execution]:
 def retained_attempts(
     now_utc: datetime | None = None,
 ) -> QuerySet[MegaVerificationAttempt]:
+    now = now_utc or read_now()
     return (
         observed_attempts()
-        .filter(_retained(now_utc))
-        .alias(active_work=_ACTIVE)
+        .annotate(expired_deadline=projected_deadline(MegaVerificationAttempt, now))
+        .annotate(observed_at=Coalesce("expired_deadline", "observed_at"))
+        .alias(active_work=_ACTIVE & Q(expired_deadline=None))
+        .filter(_retained(now))
         .defer("claim_token")
     )
 
@@ -227,6 +235,12 @@ def _continuation(cursor: str | None, filters: list[Any]) -> Q:
 def _entry(row: dict[str, Any], link: MegaLink) -> ActivityEntry:
     # Feed only the projected stages to the same classifier as the workers.
     stages = {name: row[name] for name in _OUTCOME_FIELDS}
+    if row["expired_deadline"] is not None:
+        stages.update(
+            status=Execution.STATUS_CANCELLED,
+            overall_outcome=Execution.OUTCOME_CANCELLED,
+            failure_code=REQUEST_EXPIRED,
+        )
     if (
         row["status"] == Execution.STATUS_COMPLETED
         and row["credential_version"] != link.current_credential_version

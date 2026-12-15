@@ -1,0 +1,14 @@
+# Review only. Also apply [modes] from ../validation/hosted-environment.md.
+dockerfile = "Dockerfile"
+auto_deploy = false
+replicas = 1
+sleep = true
+restart = "never"
+start = "gunicorn --workers=1 --bind=0.0.0.0:8080 --no-control-socket --forwarded-allow-ips= --error-logfile=/dev/null megalogin.runtime.dispatcher:application"
+ingress = "public-https"
+
+[env]
+PORT = "8080"
+WAKE_WORKER_URL = "http://worker.railway.internal:8000"
+WAKE_SCHEDULER_KEY = "<WAKE_SCHEDULER_KEY>"
+WAKE_DUE_KEY = "<WAKE_DUE_KEY>"

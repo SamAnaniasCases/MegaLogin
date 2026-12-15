@@ -39,6 +39,7 @@ from megalogin.mega.worker_service import (
 
 from . import batches
 from .backup_requests import changed
+from .deadlines import UNCLAIMED, expire_locked_request, expire_locked_requests
 from .locks import advisory_turn
 
 logger = logging.getLogger("megalogin.activity.security")
@@ -406,6 +407,8 @@ def reconcile_overdue_schedules(
             if schedule is None:
                 continue
 
+            expire_locked_requests(link, now_utc)
+            effective_now = _resolve_now_utc(now_utc)
             if (
                 not _is_link_eligible_and_verified(link)
                 or link.automation_state != MegaLink.AUTOMATION_SCHEDULED
@@ -478,10 +481,13 @@ def reconcile_overdue_schedules(
 
 def _claim_next_due_schedule(
     *,
-    effective_now: datetime,
+    effective_now: datetime | None,
     link_id: uuid.UUID | None,
     batch: batches.MonthlyBatch | None = None,
+    before_claim: Callable[[], None] | None = None,
 ) -> _ClaimedScheduledRun | None:
+    fixed = effective_now
+    effective_now = _resolve_now_utc(fixed)
     skipped_schedule_ids: set[uuid.UUID] = set()
 
     while True:
@@ -533,6 +539,8 @@ def _claim_next_due_schedule(
                     skipped_schedule_ids.add(cand_schedule_id)
                     continue
 
+                expire_locked_requests(link, fixed)
+                effective_now = _resolve_now_utc(fixed)
                 if (
                     not _is_link_eligible_and_verified(link)
                     or link.automation_state != MegaLink.AUTOMATION_SCHEDULED
@@ -569,6 +577,8 @@ def _claim_next_due_schedule(
                     skipped_schedule_ids.add(cand_schedule_id)
                     continue
 
+                if before_claim:
+                    before_claim()
                 claim_token = uuid.uuid4()
                 claimed_period = schedule.effective_local_period
                 claimed_due_at = schedule.next_due_at
@@ -926,6 +936,7 @@ def process_scheduled_mega_runs(
     link_id: uuid.UUID | None = None,
     now_utc: datetime | None = None,
     reconcile_stale_seconds: int = 900,
+    before_claim: Callable[[], None] | None = None,
 ) -> ScheduledWorkerSummary:
     """Reconcile stale/missed schedules and execute due simulated monthly runs."""
     _ensure_simulated_scheduling_worker_only()
@@ -941,7 +952,12 @@ def process_scheduled_mega_runs(
                 "outcomes": [],
             }
         return _run_serial_pass(
-            private_key_b64, adapter, link_id, now_utc, reconcile_stale_seconds
+            private_key_b64,
+            adapter,
+            link_id,
+            now_utc,
+            reconcile_stale_seconds,
+            before_claim,
         )
 
 
@@ -951,6 +967,7 @@ def _run_serial_pass(
     link_id: uuid.UUID | None,
     now_utc: datetime | None,
     reconcile_stale_seconds: int,
+    before_claim: Callable[[], None] | None,
 ) -> ScheduledWorkerSummary:
     effective_now = _resolve_now_utc(now_utc)
     resolved_adapter = get_mega_provider_adapter() if adapter is None else adapter
@@ -961,7 +978,7 @@ def _run_serial_pass(
         link_id=link_id,
     )
     missed = reconcile_overdue_schedules(
-        now_utc=effective_now,
+        now_utc=now_utc,
         link_id=link_id,
     )
 
@@ -982,12 +999,13 @@ def _run_serial_pass(
         if is_scheduled_day_elapsed(
             due_at_utc=effective_now, time_zone=SHARED_ZONE, now_utc=claim_time
         ):
-            missed += reconcile_overdue_schedules(now_utc=claim_time, link_id=link_id)
+            missed += reconcile_overdue_schedules(now_utc=now_utc, link_id=link_id)
             break
         claimed = _claim_next_due_schedule(
-            effective_now=claim_time,
+            effective_now=now_utc,
             batch=batch,
             link_id=link_id,
+            before_claim=before_claim,
         )
         if claimed is None:
             break
@@ -1038,19 +1056,40 @@ def _run_serial_pass(
     }
 
 
+def _expire_manual_test(
+    execution: Execution, now: datetime, outcomes: list[dict[str, str]]
+) -> bool:
+    if not expire_locked_request(execution, now):
+        return False
+    changed()
+    outcomes.append(
+        {
+            "execution_id": str(execution.pk),
+            "link_id": str(execution.link_id),
+            "signin_outcome": execution.signin_outcome,
+            "signout_outcome": execution.signout_outcome,
+            "overall_outcome": execution.overall_outcome,
+            "failure_code": execution.failure_code,
+            "stale_credential_result": "false",
+        }
+    )
+    return True
+
+
 def _claim_next_queued_manual_test(
     *,
-    effective_now: datetime,
+    now_utc: datetime | None,
     link_id: uuid.UUID | None,
     outcomes: list[dict[str, str]],
+    before_claim: Callable[[], None] | None = None,
 ) -> tuple[_ClaimedManualTest | None, int]:
     skipped_execution_ids: set[uuid.UUID] = set()
     cancelled_count = 0
 
     while True:
         candidate_qs = Execution.objects.filter(
+            UNCLAIMED,
             kind=Execution.KIND_MANUAL_TEST,
-            status=Execution.STATUS_QUEUED,
         )
         if link_id is not None:
             candidate_qs = candidate_qs.filter(link_id=link_id)
@@ -1091,15 +1130,20 @@ def _claim_next_queued_manual_test(
                 execution = (
                     Execution.objects.select_for_update(skip_locked=True)
                     .filter(
+                        UNCLAIMED,
                         pk=cand_exec_id,
                         link=link,
                         kind=Execution.KIND_MANUAL_TEST,
-                        status=Execution.STATUS_QUEUED,
                     )
                     .first()
                 )
                 if execution is None:
                     skipped_execution_ids.add(cand_exec_id)
+                    continue
+
+                effective_now = _resolve_now_utc(now_utc)
+                if _expire_manual_test(execution, effective_now, outcomes):
+                    cancelled_count += 1
                     continue
 
                 has_running_execution = Execution.objects.filter(
@@ -1169,6 +1213,12 @@ def _claim_next_queued_manual_test(
                         skipped_execution_ids.add(cand_exec_id)
                         continue
 
+                    if before_claim:
+                        before_claim()
+                    effective_now = _resolve_now_utc(now_utc)
+                    if _expire_manual_test(execution, effective_now, outcomes):
+                        cancelled_count += 1
+                        continue
                     claim_token = uuid.uuid4()
                     execution.status = Execution.STATUS_RUNNING
                     execution.claim_token = claim_token
@@ -1460,6 +1510,7 @@ def process_manual_mega_tests(
     link_id: uuid.UUID | None = None,
     now_utc: datetime | None = None,
     reconcile_stale_seconds: int = 900,
+    before_claim: Callable[[], None] | None = None,
 ) -> ManualTestWorkerSummary:
     """Reconcile stale running executions and execute queued simulated manual tests."""
     _ensure_simulated_scheduling_worker_only()
@@ -1480,9 +1531,10 @@ def process_manual_mega_tests(
 
     while True:
         claimed, preclaim_cancelled = _claim_next_queued_manual_test(
-            effective_now=effective_now,
+            now_utc=now_utc,
             link_id=link_id,
             outcomes=outcomes,
+            before_claim=before_claim,
         )
         cancelled += preclaim_cancelled
         if claimed is None:

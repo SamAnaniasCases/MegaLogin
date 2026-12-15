@@ -60,7 +60,7 @@
                 {{ event.outcome.kind }}
                 <span class="badge text-bg-{% if event.badge == 'Successful' %}success{% elif event.badge == 'Failed' %}danger{% elif event.badge == 'Partial' or event.badge == 'Missed' or event.badge == 'Unconfirmed' %}warning{% else %}secondary{% endif %}">{{ event.badge }}</span>
               </h3>
-              <time datetime="{{ event.observed_at|utc|date:'c' }}">{{ event.observed_at|utc|date:"Y-m-d H:i T" }}</time>
+              <time datetime="{{ event.observed_at|utc|date:'c' }}">{% if event.badge == 'Expired' %}{{ event.observed_at|utc|date:"Y-m-d H:i:s T" }}{% else %}{{ event.observed_at|utc|date:"Y-m-d H:i T" }}{% endif %}</time>
             </div>
             <div class="text-break mt-1">{{ event.display_identifier }}</div>
             {% if event.due_at %}

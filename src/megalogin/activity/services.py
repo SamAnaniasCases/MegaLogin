@@ -25,11 +25,18 @@ from megalogin.activity.calendar import (
     validate_iana_timezone,
     validate_preferred_day,
 )
+from megalogin.activity.deadlines import (
+    expire_locked_requests,
+    for_display,
+    is_latest_submission,
+    retry_matches,
+)
 from megalogin.activity.history import retained_executions
 from megalogin.activity.models import Execution, Schedule, SharedCalendar
 from megalogin.mega.models import MegaLink, MegaVerificationAttempt
 from megalogin.mega.provider import LiveMegaDisabledError
 from megalogin.mega.services import MegaLinkError, MegaLinkNotFoundError
+from megalogin.runtime.hints import hint_queued_work
 
 from .backup_requests import changed
 
@@ -269,14 +276,19 @@ def latest_scheduled_executions_by_link_id(
 
 def latest_executions_by_link_id(
     link_ids: Collection[uuid.UUID],
+    *,
+    now_utc: datetime | None = None,
 ) -> tuple[dict[uuid.UUID, Execution], dict[uuid.UUID, Execution]]:
     """Return (latest_scheduled, latest_manual_test) Executions per link_id in one DISTINCT ON query."""
     if not link_ids:
         return {}, {}
     executions = (
-        retained_executions()
+        retained_executions(now_utc)
         .filter(link_id__in=list(link_ids))
-        .order_by("link_id", "kind", "-active_work", "-observed_at", "-id")
+        .annotate(is_latest_submission=is_latest_submission(Execution))
+        .order_by(
+            "link_id", "kind", "-active_work", "-observed_at", "-created_at", "-id"
+        )
         .distinct("link_id", "kind")
     )
     scheduled_by_link_id: dict[uuid.UUID, Execution] = {}
@@ -285,7 +297,7 @@ def latest_executions_by_link_id(
         if execution.kind == Execution.KIND_SCHEDULED:
             scheduled_by_link_id[execution.link_id] = execution
         elif execution.kind == Execution.KIND_MANUAL_TEST:
-            manual_by_link_id[execution.link_id] = execution
+            manual_by_link_id[execution.link_id] = for_display(execution)
     return scheduled_by_link_id, manual_by_link_id
 
 
@@ -825,6 +837,7 @@ def request_manual_mega_test(
     owner: Owner,
     *,
     link_id: uuid.UUID,
+    retry_proof: str | None = None,
 ) -> Execution:
     """Queue a simulated manual sign-in/sign-out test for a verified, eligible link."""
     _ensure_simulated_scheduling_only()
@@ -838,6 +851,11 @@ def request_manual_mega_test(
             raise MegaLinkNotFoundError("Linked MEGA account was not found.")
 
         _validate_manual_test_link_eligibility(link)
+        expire_locked_requests(link)
+        if retry_proof is not None and not retry_matches(link, Execution, retry_proof):
+            raise ManualTestAlreadyInProgressError(
+                "The manual test changed. Review the latest result before trying again."
+            )
 
         active_execution_kinds = set(
             Execution.objects.filter(
@@ -889,6 +907,8 @@ def request_manual_mega_test(
                     "Wait for it to finish before trying again."
                 ) from exc
             raise
+
+        hint_queued_work()
 
     logger.info(
         "event=mega_manual_test_requested owner_id=%s link_id=%s execution_id=%s credential_version=%s",
