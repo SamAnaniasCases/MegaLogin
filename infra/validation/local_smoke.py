@@ -165,6 +165,9 @@ def main(image):
         LOCAL_PG_CA="/tmp/ca.crt",
         WAKE_QUEUED_KEY=secrets.token_hex(32),
         WAKE_DUE_KEY=secrets.token_hex(32),
+        WAKE_EXPORT_WEB_KEY=secrets.token_hex(32),
+        WAKE_EXPORT_WORKER_KEY=secrets.token_hex(32),
+        WAKE_EXPORT_URL="https://br-local-exporter.compute.cell.ap-southeast-1.aws.neon.tech",
         WAKE_WORKER_URL="http://worker.railway.internal:8000",
         PORT="8080",
         LOCAL_BACKUP_DIR="/copies",
@@ -222,6 +225,8 @@ def main(image):
                 )
                 if role == "worker":
                     extra.extend(["WAKE_DUE_KEY", "WAKE_QUEUED_KEY"])
+                if role in ("web", "worker"):
+                    extra.extend(["WAKE_EXPORT_URL", f"WAKE_EXPORT_{role.upper()}_KEY"])
                 if role == "web":
                     extra.extend(["WAKE_QUEUED_KEY", "WAKE_WORKER_URL"])
                     extra.extend(
@@ -372,6 +377,8 @@ SELECT pg_reload_conf();""")
 from megalogin.accounts.models import Owner
 from megalogin.mega.services import create_mega_link,update_mega_link_credentials
 from megalogin.activity.models import BackupRequest
+from megalogin.runtime import wake
+wake.post_export=lambda role: 503
 with connection.cursor() as c:
     c.execute("select ssl from pg_stat_ssl where pid=pg_backend_pid()")
     assert c.fetchone()[0]

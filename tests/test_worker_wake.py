@@ -431,6 +431,7 @@ def test_blocked_finalization_releases_drain(private, monkeypatch, hosted):
     del hosted["CREDENTIAL_PUBLIC_KEY"], hosted["WAKE_WORKER_URL"]
     hosted.update(
         POSTGRES_USER="phase4_worker",
+        WAKE_EXPORT_WORKER_KEY=hosted.pop("WAKE_EXPORT_WEB_KEY"),
         CREDENTIAL_PRIVATE_KEY=key,
         WAKE_DUE_KEY=secrets.token_hex(32),
     )

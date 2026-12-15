@@ -81,6 +81,12 @@ def _seal(request: BackupRequest) -> bytes:
 
 def _wake_exporter() -> None:
     try:
+        if getattr(settings, "HOSTED_WAKES", False):
+            from megalogin.runtime.wake import post_export
+
+            if post_export(settings.PROCESS_ROLE) != 202:
+                raise OSError
+            return
         with connection.cursor() as cursor:
             cursor.execute("NOTIFY megalogin_backup")
     except Exception:

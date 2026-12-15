@@ -8,7 +8,7 @@ import secrets
 from concurrent.futures import Future
 from contextlib import suppress
 from enum import Enum, StrEnum
-from http.client import HTTPConnection, HTTPException
+from http.client import HTTPConnection, HTTPException, HTTPSConnection
 from socket import SHUT_RDWR
 from threading import BoundedSemaphore, Lock, Thread
 from time import monotonic, sleep, time
@@ -18,12 +18,15 @@ from typing import Any
 class WakeKind(StrEnum):
     DUE = "due"
     QUEUED = "queued"
+    DRAIN = "drain"
 
 
 class Hop(Enum):
     SCHEDULER = ("scheduler", "dispatcher", WakeKind.DUE)
     DUE = ("dispatcher", "worker", WakeKind.DUE)
     QUEUED = ("web", "worker", WakeKind.QUEUED)
+    EXPORT_WEB = ("web", "exporter", WakeKind.DRAIN)
+    EXPORT_WORKER = ("worker", "exporter", WakeKind.DRAIN)
 
     def __init__(self, sender: str, audience: str, kind: WakeKind):
         self.sender = sender
@@ -147,17 +150,47 @@ _TIMEOUT = 1.5
 _slots = BoundedSemaphore(4)
 
 
+def export_host() -> str:
+    origin = os.getenv("WAKE_EXPORT_URL", "")
+    if not re.fullmatch(
+        r"https://[a-z0-9][a-z0-9-]{0,52}[a-z0-9]-exporter\.compute\."
+        r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.ap-southeast-1\.aws\.neon\.tech",
+        origin,
+    ):
+        raise ValueError("Invalid exporter destination.")
+    return origin.removeprefix("https://")
+
+
+def post_export(role: str) -> int:
+    """One best-effort hint. The independent sweep can recover a lost hint."""
+    hop = {"web": Hop.EXPORT_WEB, "worker": Hop.EXPORT_WORKER}[role]
+    return _post(
+        hop,
+        secrets.token_hex(16),
+        HTTPSConnection(export_host(), timeout=_TIMEOUT),
+        _TIMEOUT,
+    )
+
+
 def post_worker(hop: Hop, event_id: str, *, remaining: float = 2) -> int:
     """One direct attempt. Require a complete worker receipt before accepting."""
     if hop not in (Hop.DUE, Hop.QUEUED) or os.getenv("WAKE_WORKER_URL") != (
         "http://worker.railway.internal:8000"
     ):
         raise ValueError("Invalid worker destination.")
-    headers = signed_headers(hop, event_id)
     timeout = min(_TIMEOUT, remaining)
+    return _post(
+        hop,
+        event_id,
+        HTTPConnection("worker.railway.internal", 8000, timeout=timeout),
+        timeout,
+    )
+
+
+def _post(hop: Hop, event_id: str, connection: HTTPConnection, timeout: float) -> int:
+    headers = signed_headers(hop, event_id)
     if timeout <= 0 or not _slots.acquire(blocking=False):
         return 503
-    connection = HTTPConnection("worker.railway.internal", 8000, timeout=timeout)
     deadline = monotonic() + timeout
     result: Future[int] = Future()
 
@@ -171,10 +204,14 @@ def post_worker(hop: Hop, event_id: str, *, remaining: float = 2) -> int:
             with connection.getresponse() as response:
                 # http.client tolerates EOF in headers. A mandatory byte after
                 # the header terminator distinguishes a complete acknowledgement.
-                if response.status == 202 and (
-                    response.getheader("Content-Length") != "1"
-                    or response.getheader("Transfer-Encoding") is not None
-                    or response.read(1) != WORKER_ACK
+                if (
+                    hop.audience == "worker"
+                    and response.status == 202
+                    and (
+                        response.getheader("Content-Length") != "1"
+                        or response.getheader("Transfer-Encoding") is not None
+                        or response.read(1) != WORKER_ACK
+                    )
                 ):
                     return
                 status = response.status
@@ -204,6 +241,8 @@ def post_worker(hop: Hop, event_id: str, *, remaining: float = 2) -> int:
 
 def send_wake(kind: WakeKind, event_id: str) -> bool:
     """Web owns queued retries. The upstream scheduler owns due retries."""
+    if kind not in (WakeKind.QUEUED, WakeKind.DUE):
+        return False
     start = monotonic()
     offsets = (0, 2, 6) if kind is WakeKind.QUEUED else (0,)
     try:

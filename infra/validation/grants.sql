@@ -16,8 +16,10 @@ GRANT INSERT, UPDATE, DELETE, SELECT (id, link_id) ON mega_megacredential TO pha
 GRANT SELECT ON mega_megacredential TO phase4_worker;
 GRANT USAGE ON ALL SEQUENCES IN SCHEMA public TO phase4_web, phase4_worker;
 GRANT SELECT, INSERT, UPDATE ON activity_backuprequest TO phase4_web, phase4_worker;
-REVOKE UPDATE ON activity_backuprequest FROM phase4_backup;
-GRANT SELECT, UPDATE (status,attempts,next_attempt_at,claim,verified_at,payload,cleanup_pending)
+REVOKE ALL ON activity_backuprequest FROM phase4_backup, phase4_cleanup;
+GRANT SELECT (id,category,status,requested_at,object_name,cleanup_pending,digest,
+              attempts,next_attempt_at,claim,verified_at,payload),
+      UPDATE (status,attempts,next_attempt_at,claim,verified_at,payload,cleanup_pending)
     ON activity_backuprequest TO phase4_backup;
-GRANT SELECT (id,category,status,requested_at,object_name,cleanup_pending),
+GRANT SELECT (id,category,status,requested_at,object_name,cleanup_pending,digest,next_attempt_at),
       UPDATE (status,payload,next_attempt_at,claim,cleanup_pending) ON activity_backuprequest TO phase4_cleanup;

@@ -14,13 +14,18 @@
     "typecheck": "tsc --noEmit",
     "test": "node --test \"test/*.test.ts\"",
     "test:integration": "node --test --test-name-pattern=integration \"test/*.test.ts\"",
-    "build": "esbuild scheduler/index.ts --bundle --platform=node --format=esm --target=node24 --outfile=dist/scheduler.mjs --metafile=dist/scheduler.json"
+    "build": "esbuild scheduler/index.ts --bundle --platform=node --format=esm --target=node24 --outfile=dist/scheduler.mjs --metafile=dist/scheduler.json && esbuild exporter/index.ts --bundle --platform=node --format=esm --target=node24 --banner:js=\"import {createRequire} from 'node:module'; const require=createRequire(import.meta.url);\" --outfile=dist/exporter.mjs --metafile=dist/exporter.json"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.11",
     "@neon/config": "1.14.20",
     "@types/node": "24.19.5",
+    "@types/pg": "8.23.1",
     "esbuild": "0.28.2",
     "typescript": "7.0.2"
+  },
+  "dependencies": {
+    "@aws-sdk/client-s3": "3.1189.0",
+    "pg": "8.23.1"
   }
 }

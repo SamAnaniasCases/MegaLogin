@@ -38,6 +38,8 @@ def hosted(tmp_path):
         "CREDENTIAL_KEY_VERSION": "sim-v1",
         "BACKUP_PUBLIC_KEY": encoded(PrivateKey.generate().public_key),
         "WAKE_QUEUED_KEY": secrets.token_hex(32),
+        "WAKE_EXPORT_WEB_KEY": secrets.token_hex(32),
+        "WAKE_EXPORT_URL": "https://br-local-exporter.compute.cell.ap-southeast-1.aws.neon.tech",
         "WAKE_WORKER_URL": "http://worker.railway.internal:8000",
         "PORT": "8080",
         "DJANGO_ALLOWED_HOST": "site.example.invalid",
@@ -67,6 +69,11 @@ for name, value in [
     ("DJANGO_DEBUG", "true"), ("DEBUG", "1"),
     ("WAKE_QUEUED_KEY", ""), ("WAKE_DUE_KEY", original["WAKE_QUEUED_KEY"]),
     ("WAKE_WORKER_URL", "https://public.invalid"),
+    ("WAKE_EXPORT_URL", "http://public.invalid"),
+    ("WAKE_EXPORT_URL", original["WAKE_EXPORT_URL"] + "/path"),
+    ("WAKE_EXPORT_WEB_KEY", original["WAKE_QUEUED_KEY"]),
+    ("WAKE_EXPORT_WORKER_KEY", "probe-canary"),
+    ("EXPORT_ACCESS_ID", "probe-canary"), ("EXPORT_BUCKET", "probe-canary"),
     ("PORT", "80"), ("PORT", "65536"), ("PORT", "8_080"),
     ("POSTGRES_HOST", "ep-test-Pooler.example.invalid"),
     ("POSTGRES_HOST", "ep-test-pooler.example.invalid"),
@@ -140,10 +147,13 @@ def test_isolated_hosted_roles(hosted, role):
     for name in ("CREDENTIAL_PUBLIC_KEY", "CREDENTIAL_KEY_VERSION", "PORT"):
         del hosted[name]
     del hosted["WAKE_WORKER_URL"]
+    del hosted["WAKE_EXPORT_WEB_KEY"]
     if role == "worker":
+        hosted["WAKE_EXPORT_WORKER_KEY"] = secrets.token_hex(32)
         hosted["WAKE_DUE_KEY"] = secrets.token_hex(32)
         hosted["CREDENTIAL_PRIVATE_KEY"] = encoded(PrivateKey.generate())
     else:
+        del hosted["WAKE_EXPORT_URL"]
         del hosted["WAKE_QUEUED_KEY"]
         del hosted["BACKUP_PUBLIC_KEY"]
     run_isolated(
@@ -168,6 +178,7 @@ def test_serving_roles_reject_alternate_database_credentials(hosted, role):
         hosted["DJANGO_SETTINGS_MODULE"] += "_worker"
         hosted["POSTGRES_USER"] = "phase4_worker"
         del hosted["WAKE_WORKER_URL"]
+        hosted["WAKE_EXPORT_WORKER_KEY"] = hosted.pop("WAKE_EXPORT_WEB_KEY")
         hosted["WAKE_DUE_KEY"] = secrets.token_hex(32)
         del hosted["CREDENTIAL_PUBLIC_KEY"]
         hosted["CREDENTIAL_PRIVATE_KEY"] = encoded(PrivateKey.generate())
@@ -197,6 +208,7 @@ def test_worker_rejects_private_material_as_backup_public_key(hosted):
     hosted["POSTGRES_USER"] = "phase4_worker"
     del hosted["CREDENTIAL_PUBLIC_KEY"]
     del hosted["WAKE_WORKER_URL"]
+    hosted["WAKE_EXPORT_WORKER_KEY"] = hosted.pop("WAKE_EXPORT_WEB_KEY")
     hosted["WAKE_DUE_KEY"] = secrets.token_hex(32)
     hosted["CREDENTIAL_PRIVATE_KEY"] = hosted["BACKUP_PUBLIC_KEY"] = encoded(
         PrivateKey.generate()

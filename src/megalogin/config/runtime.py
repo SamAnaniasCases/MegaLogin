@@ -12,6 +12,7 @@ from django.db.backends.signals import connection_created
 from nacl.public import PublicKey, SealedBox
 
 from megalogin.mega.crypto import KEY_VERSION_PATTERN, validate_private_key_config
+from megalogin.runtime.wake import export_host
 
 _MODES = {
     "MEGA_MODE": "simulated",
@@ -117,8 +118,12 @@ def _validate_hosted_environment(role: str) -> None:
     elif role != "migration":
         raise ImproperlyConfigured("Invalid hosted role.")
     if role in {"web", "worker"}:
-        allowed.add("WAKE_QUEUED_KEY")
-        required = ["WAKE_QUEUED_KEY"]
+        try:
+            export_host()
+        except ValueError as exc:
+            raise ImproperlyConfigured("Invalid exporter destination.") from exc
+        required = ["WAKE_QUEUED_KEY", f"WAKE_EXPORT_{role.upper()}_KEY"]
+        allowed.update([*required, "WAKE_EXPORT_URL"])
         if role == "worker":
             allowed.add("WAKE_DUE_KEY")
             required.append("WAKE_DUE_KEY")
@@ -140,7 +145,9 @@ def _validate_hosted_environment(role: str) -> None:
         if name in allowed:
             continue
         if (
-            name.startswith(("WAKE_", "PG", "AWS_", "S3_", "BUCKET_"))
+            name.startswith(
+                ("WAKE_", "PG", "AWS_", "S3_", "BUCKET_", "EXPORT_", "CLEANUP_")
+            )
             or {
                 "DATABASE",
                 "POSTGRES",

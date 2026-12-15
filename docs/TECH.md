@@ -132,6 +132,10 @@ Document environment variables with placeholders only in `.env.example`. Example
 
 **Private worker.** Launch Gunicorn with `--config=python:megalogin.runtime.worker_hooks megalogin.runtime.worker:application` on the private network only. The web process sends a signed `/v1/queued` hint after the owner transaction commits. A lost hint leaves the submission in PostgreSQL. Only the worker role among application logins has access to the receipt table. It records scope and opaque event, starts a bounded drain and closes its database connections. Startup or another accepted wake can resume pending receipts. A direct session lock serializes drains, with separate domain claims guarding individual operations. Completed receipts are eligible for pruning after four days. Measure success from terminal work and backup records.
 
+**Phase 4B export.** Python seals format 1 inside the writing transaction. The 20,000,000-byte encoded limit produces at most 20,000,048 bytes of ciphertext. The hosted settings send a signed empty hint after commit. An independent, disabled [sweep](../infra/neon/exporter/neon.ts) is proposed at minutes 15 and 45. The [separate exporter](../infra/neon/exporter/queue.ts) uses direct restricted sessions and lock 472302. Keep the local Python consumer on a separate queue. A pass starts up to 25 exports and 100 cleanup operations within a ten-minute admission window. Failed cleanup moves behind older work. A verified replacement can displace an older copy. A failed replacement cannot.
+
+The [bucket adapter](../infra/neon/exporter/bucket.ts) verifies the sealed digest and uses a conditional create followed by readback. Before deletion require matching content and a conditional delete against the observed ETag. Leave conflicts pending. Prove both conditions on the selected [Railway service](https://docs.railway.com/storage-buckets) before hosted use. No unconditional fallback. Automatic and manual copies become ineligible after exactly 1,440 hours. Physical deletion requires another pass and available storage. Monthly copies age out only by rotation.
+
 ```mermaid
 sequenceDiagram
     participant S as Neon Scheduled Function
