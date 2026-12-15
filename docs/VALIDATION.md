@@ -156,3 +156,45 @@ The local acceptance runs covered all 678 collected IDs across a 675-case full r
 **Function isolation remains a hosted blocker.** The [Neon environment guide](https://neon.com/docs/compute/functions/environment-variables) describes Functions-only branches without database URLs. The [configuration reference](https://neon.com/docs/reference/neon-ts#services) says every branch has PostgreSQL with credentials injected. Treat availability of credential-free branches as unproven. Verify the effective deployed environment for each Function separately before allowing a hosted trigger or hint. Check variable names without reading or printing secret values. Reject the presence of either `DATABASE_URL` or `DATABASE_URL_UNPOOLED`, including empty values. Overriding one value leaves the other path open. Stop if either Function could inherit database-owner access. Review any change of architecture with the owner. Local environment tests cannot resolve this provider discrepancy.
 
 **14 December 2026 · M5.** The [three disabled schedules](../infra/neon/scheduler/neon.ts) exercise the expected time, a 20-minute reconciliation and a next-day missed-work check. [Local contract tests](../tests/test_scheduler_contract.py) pass signed requests through the Python dispatcher and use the private worker's own clock for the midnight cutoff. The [Neon edge](https://neon.com/docs/compute/functions/triggers/overview) must strip caller trigger headers. A matching body and header alone on another ingress would be forgeable. Verify the actual envelope and stripping before any hosted trial. Require [disabled-trigger support](https://neon.com/docs/reference/neon-ts) in both the CLI (9.3.2 or newer) and config package (1.14.0 or newer). Do not deploy these examples.
+
+## 15 December 2026 · Phase 4B synthetic rehearsal
+
+### Local measurements
+
+The [isolated runner](../infra/validation/hosted_smoke.py) used the rebuilt Linux application image, Python 3.13.18, Docker 29.6.1, PostgreSQL 17.12 with TLS and Node 24.24.0. The Windows host used PowerShell 7.6 and Node 24.18.0. Only loopback existed in the shared container network namespace. The website process stayed off. A sentinel recorded zero requests. Each link made exactly one simulated sign-in and sign-out, with at most one adapter active. Every run finished with one verified monthly object.
+
+| Synthetic workload | Acceptance / batch / export / cleanup elapsed seconds | Child CPU seconds | Largest child RSS KiB | Wake / export bytes | DB sessions | PUT / GET / DELETE attempts | Final bytes |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| One link | 3.9297 / 5.9614 / 10.1876 / 10.2051 | 6.1749 | 105432 | 81995 / 33488 | 4 | 1 / 1 / 0 | 1338 |
+| Five links | 3.7610 / 5.9238 / 9.9592 / 9.9719 | 6.3391 | 105104 | 233230 / 50945 | 4 | 1 / 1 / 0 | 5722 |
+| Incident, two links | 11.0526 / 28.5460 / 48.9717 / 60.6171 | 35.6951 | 106460 | 248107 / 226698 | 22 | 4 / 6 / 2 | 2331 |
+
+Times start at dispatcher launch, include bind waits, duplicate delivery and listener shutdown, and exclude database setup. The harness accelerated business time and retry delays. CPU sums the service children, excluding the runner and database. Loopback transmit counters include TLS and test queries. Database session deltas exclude the existing fixture connection. Live listener and post-drain one-second idle samples measured zero bytes. No application sessions remained. These samples cannot establish provider wake latency, sleep or metered traffic.
+
+The incident included a denied wake, an unreachable database port followed by reconnection, a cold 502, a lost acknowledgement and duplicate delivery. Three deliberate worker exits (42) covered pre-claim, after sign-in intent and after a committed partial result. Reconciliation preserved one partial and one unconfirmed result. Two rejected monthly writes preceded an exporter exit (43) after the third PUT. Readback recovered the object. The fourth PUT was a separate manual copy. Its deletion failed during suspension and succeeded on resumption. Other processes including the runner and PostgreSQL exited 0. The independent collector distinguished an absent first signal from observer failure with the application and database stopped.
+
+Temporary PostgreSQL triggers emitted only fixed labels on commit. The host checked both the complete stream and a stream with completion messages removed after shutdown. Separate [scenario tests](../tests/test_hosted_rehearsal.py) cover a rolled-back batch commit, a missed day, a concurrent owner edit and manual copy, disconnection at the authenticated WSGI response, expiry and retry of both request types, simulated notice retries after 5 and 30 minutes, and ambiguous delivery. A deadline check does not invoke account work. No external notification was tested.
+
+### Modeled cadence and resource use
+
+The [usage model](../infra/validation/usage.py) compares a single wake to attempts at 0, 2 and 6 seconds. A service ready at second 4 can accept the last attempt. A service still unavailable at second 8 misses all three. Keep the disabled +20-minute reconciliation and next-day 00:05 Manila checks as candidates. The former already misses the 01:15 batch checkpoint. The latter can record a missed opportunity without replaying it.
+
+Minutes below start at a request on the monthly boundary. Two failures precede a successful third attempt. The model adds the 5- and 30-minute backoffs after failure. The 15-minute option starts at minute 5, the others at minute 15.
+
+| Sweep spacing | Hint, instant failures | Lost hint, instant | Hint, one-second failures | Lost hint, one second |
+| --- | --- | --- | --- | --- |
+| 15 minutes | 0 / 5 / 35 | 5 / 20 / 50 | 0 / 20 / 65 | 5 / 20 / 65 |
+| 30 minutes | 0 / 15 / 45 | 15 / 45 / 75 | 0 / 15 / 75 | 15 / 45 / 105 |
+| 60 minutes | 0 / 15 / 75 | 15 / 75 / 135 | 0 / 15 / 75 | 15 / 75 / 135 |
+
+Keep minutes 15 and 45 as a disabled comparison baseline. The two retry lags with a lost hint and one-second failures are 24m59s and 29m59s. None of the three options guarantees the 02:00 monthly or one-hour owner-copy deadline. Retain independent overdue alerts and measure actual latency before choosing a cadence.
+
+The original 1,488 × 7/60 × 0.25 illustration gives 43.4 CU-hours. The 31-day examples below merge overlapping windows per resource. Assume two-minute work windows, ten idle minutes on each Railway service, five on the database and 0.25 CU. Model 20 / 40 / 100 visits, 10 / 22 / 60 exports, one lost incident hint and two extra failed writes. Function active and waiting seconds assume 1 / 7 per scheduler invocation, 1 / 4 per sweep and 10 / 110 per upload attempt. The [planning envelopes](hosting-sandbox-research.md) include 1 GB of other Neon transfer plus up to 20,000,048 bytes per sealed attempt. Ten simultaneous objects consume up to 200,000,480 bytes before additional cleanup backlog.
+
+| Case | Railway web / dispatcher / worker minutes | Idle minutes included | Outbound GB | Neon DB CU-hours for 15 / 30 / 60 min | Neon GB | Invocations at 30 min | Active / waiting seconds at 30 min |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| One | 240 / 36 / 132 | 340 | 0.25 | 87.34 / 44.25 / 22.55 | 1.200 | 1501 | 1591 / 7073 |
+| Five | 480 / 36 / 336 | 710 | 0.50 | 87.86 / 45.03 / 23.33 | 1.440 | 1513 | 1711 / 8393 |
+| Incident | 1200 / 37 / 1134 | 1973 | 2.00 | 88.90 / 46.64 / 24.94 | 2.240 | 1551 | 2112 / 12800 |
+
+Actual provider allowances, metering and reliability remain unverified. V-01 and V-02 stay open. No recovery or MEGA behavior was validated.

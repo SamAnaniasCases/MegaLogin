@@ -145,6 +145,9 @@ def test_lost_response_after_commit_and_partial_results(pair, backup_key):
         for row in scheduled
     )
     assert len(snapshot["items"]) == 2
+    from megalogin.activity.observer import observe
+
+    assert observe(DUE, DUE + timedelta(minutes=15)) == {"completed adverse"}
 
 
 def test_cleanup_failure_and_delayed_old_copy(backup_key, tmp_path):
@@ -162,3 +165,128 @@ def test_cleanup_failure_and_delayed_old_copy(backup_key, tmp_path):
     assert models.BackupRequest.objects.filter(status="deleting").count() == 1
     prune(LocalStorage(tmp_path), now=DUE + timedelta(days=61))
     assert len(list(tmp_path.iterdir())) == 2
+
+
+def test_edit_during_signin_and_manual_snapshot_during_final_commit(
+    pair, backup_key, monkeypatch
+):
+    from threading import Event
+
+    from django.db import transaction
+
+    from megalogin.activity import batches
+    from megalogin.mega.provider import SimulatedMegaAdapter
+
+    key, links = pair
+    started, release, finishing = Event(), Event(), Event()
+    finish = batches.finish_batches
+
+    def complete(now):
+        finishing.set()
+        finish(now)
+
+    monkeypatch.setattr(batches, "finish_batches", complete)
+
+    class Hold(SimulatedMegaAdapter):
+        def sign_in(self, **kwargs):
+            started.set()
+            assert release.wait(10)
+            return super().sign_in(**kwargs)
+
+    def background():
+        try:
+            return run(key, adapter=Hold())
+        finally:
+            connections.close_all()
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        future = pool.submit(background)
+        try:
+            assert started.wait(10)
+            busy = models.Execution.objects.get().link_id
+            other = next(link for link in links if link.pk != busy)
+            disable_mega_link_schedule(other.owner, link_id=other.pk)
+            with transaction.atomic():
+                manual = request_manual(uuid4(), now=DUE)
+                release.set()
+                assert finishing.wait(10)
+                assert not models.MonthlyBatch.objects.get().completed_at
+        finally:
+            release.set()
+        assert future.result()["processed"] == 1
+    assert not unpack(backup_key, manual)["items"]
+    final = models.BackupRequest.objects.get(category="monthly")
+    assert sorted(i["disposition"] for i in unpack(backup_key, final)["items"]) == [
+        "skipped",
+        "successful",
+    ]
+    assert run(key)["processed"] == 0
+
+
+def test_notice_only_wakes_and_stale_boundary(pair, settings, monkeypatch):
+    from megalogin.activity import notice_delivery as delivery
+    from megalogin.mega.provider import SimulatedMegaAdapter
+
+    key, _ = pair
+    now = DUE + timedelta(days=1)
+    assert run(key, now)["missed"] == 2
+    settings.PROCESS_ROLE = "worker"
+    settings.CREDENTIAL_PRIVATE_KEY = key
+    monkeypatch.setattr(SimulatedMegaAdapter, "sign_in", lambda *a, **kw: pytest.fail())
+    pending = delivery._claim_next(now_utc=now, link_id=None)
+    assert pending
+
+    def attempt(seconds, scenario="rejected"):
+        return delivery.deliver_due_notices(
+            now_utc=now + timedelta(seconds=seconds), scenario=scenario
+        )
+
+    assert attempt(0)["failed"] == 1
+    assert attempt(299)["processed"] == 0
+    assert attempt(300)["failed"] == 1
+    assert attempt(899)["reconciled_stale"] == 0
+    assert attempt(900)["reconciled_stale"] == 1
+    assert attempt(2099)["processed"] == 0
+    assert attempt(2100, "uncertain")["unconfirmed"] == 1
+    assert attempt(86400)["processed"] == 0
+    assert sorted(
+        models.Notice.objects.filter(status="unconfirmed").values_list(
+            "attempt_count", flat=True
+        )
+    ) == [1, 3]
+    assert models.Execution.objects.count() == 2
+
+
+def test_failed_batch_commit_has_no_signal_and_retry_never_signs_in_again(
+    pair, backup_key, monkeypatch
+):
+    from django.db import transaction
+
+    from megalogin.activity import batches, observer
+    from megalogin.mega.provider import SimulatedMegaAdapter
+
+    key, links = pair
+    watch = observer.Collector()
+    watch.expect(DUE)
+    watch.record(DUE, "trigger")
+    watch.record(DUE, "receipt")
+    real = batches.enqueue
+
+    def interrupted(*args, **kwargs):
+        real(*args, **kwargs)
+        transaction.on_commit(lambda: watch.record(DUE, "completed"))
+        raise OperationalError
+
+    with monkeypatch.context() as ctx:
+        ctx.setattr(batches, "enqueue", interrupted)
+        with pytest.raises(OperationalError):
+            run(key)
+    now = DUE + timedelta(minutes=15)
+    assert watch.check(DUE, now) == {"missing commit"}
+    assert observer.observe(DUE, now) == {"batch overdue"}
+    assert not models.BackupRequest.objects.filter(category="monthly").exists()
+    monkeypatch.setattr(SimulatedMegaAdapter, "sign_in", lambda *a, **kw: pytest.fail())
+    assert run(key, now)["processed"] == 0
+    assert models.Execution.objects.count() == len(links)
+    assert models.BackupRequest.objects.filter(category="monthly").count() == 1
+    assert observer.observe(DUE, now) == set()
