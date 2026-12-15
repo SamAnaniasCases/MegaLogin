@@ -2,7 +2,7 @@
 
 MegaLogin is a personal project to help protect the photos and memories I keep in my free MEGA account. I started it because it's easy to forget to sign in, and a long period of inactivity could put those files at risk.
 
-The idea is simple. Once a month, MegaLogin would sign in, immediately sign out, and let me know if I need to step in. The files stay untouched. That plan depends on MEGA confirming that it allows the automated sign-in and counts it as account activity.
+The idea is simple. Once a month, MegaLogin would sign in, immediately sign out, and let me know if I need to step in. The files stay untouched. MEGA permission, inactivity credit and file retention remain unverified. The owner's [7 December 2026 waiver](docs/VALIDATION.md#v-03--mega-permission-and-inactivity-credit) applies to personal use. Live integration still requires separate approval.
 
 Read the [project foundation](docs/PILLAR.md) for more about why MegaLogin exists.
 
@@ -60,6 +60,8 @@ Press Ctrl+C in the startup shell and run `docker compose down` there to stop Po
 Bootstrap 5.3.8 CSS and its MIT license are vendored in `src/megalogin/static/vendor/bootstrap/`. The browser loads the stylesheet from the local server. [Upstream release](https://github.com/twbs/bootstrap/releases/tag/v5.3.8)
 
 ### Test simulated MEGA verification locally
+
+Verification and manual tests expire if still unclaimed 15 minutes after submission. A wake retry keeps the same deadline. Refresh the dashboard to see **Request expired before it started** and the timestamp, then submit a new request if needed. The same rule applies to local command processing. Claimed operations follow the separate interruption rules.
 
 To test synthetic links end to end, prepare a separate worker PowerShell window with the same `POSTGRES_PASSWORD` and `DJANGO_SECRET_KEY` as the web shell. Leave `CREDENTIAL_PUBLIC_KEY` and `CREDENTIAL_KEY_VERSION` unset in the worker. Generate an ephemeral X25519 keypair there before starting the web server or linking any synthetic account. The second command prints only the public key.
 
@@ -163,11 +165,33 @@ uv run --locked python manage.py prune_activity_history --settings=megalogin.con
 
 Keep an independent reminder to [sign in directly through MEGA](https://mega.nz/login). Act promptly if a run is missed or uncertain. These observations cannot establish MEGA inactivity credit or file retention. External receipt, timely alerts during worker outages, independent monitoring and hosting costs still need verification before release.
 
+## Rehearse Phase 4B locally
+
+Use Docker with Linux containers, Python 3.13 via uv, Node 24 and npm. The following commands install development dependencies and run isolated rehearsals. They create no provider resources or schedules. No application keys, Neon login or Railway login are needed. The rehearsal generates disposable credentials and exercises only simulated operations.
+
+```powershell
+uv sync --locked
+npm --prefix infra/neon ci
+npm --prefix infra/neon run build
+docker pull postgres:17
+docker pull node:24-alpine@sha256:0b019592717d952c939500c73f855a8441f7b6d0b9ad4b4cdcaf086c7de477c4
+docker build -t megalogin:phase4b .
+uv run --locked python infra/validation/local_smoke.py megalogin:phase4b
+uv run --locked python infra/validation/hosted_smoke.py megalogin:phase4b
+```
+
+The first script checks five database roles, TLS, static files and the private worker. The second uses the Node scheduler and exporter with a local dispatcher, worker, database and bucket substitute. It leaves the website off. Read the [measurements and limits](docs/VALIDATION.md#15-december-2026--phase-4b-synthetic-rehearsal) before interpreting elapsed times. A 202 acknowledges a wake. Verify completion separately in the batch and export records.
+
+For the full test suite use a **fresh disposable PostgreSQL 17 cluster** bound to `127.0.0.1:55432`. The exporter tests create and remove cluster roles on that instance. Never share a cluster across concurrent suites. Keep all [hosted examples](infra/validation/hosted-environment.md) inert. Follow the [validation runbook](infra/validation/runbook.md) for boundaries and future approval gates.
+
 ## Verify a pull request
 
-The workflow runs four jobs on pull requests targeting `main`. Use a clean standalone clone for local reproduction so the secret scanner can read the Git objects inside its read-only checkout mount. On a Linux machine with Docker, Bash, OpenSSL and uv 0.13.13, run the following from the clone root. Free loopback port 55432 for QA. The scripts create fresh PostgreSQL 17 containers, generate temporary values, and remove the containers on exit.
+The workflow runs four checks and a summary job on pull requests targeting `main`. Use a clean standalone clone for local reproduction so the secret scanner can read the Git objects inside its read-only checkout mount. On a Linux machine with Docker, Bash, OpenSSL, Node 24, npm and uv 0.13.13, run the following from the clone root. Free loopback port 55432 for QA. The scripts create fresh PostgreSQL 17 containers, generate temporary values, and remove the containers on exit.
 
 ```bash
+# Install and verify the two Node Functions before Python integration tests
+bash scripts/ci/functions.sh
+
 # Scaffold QA (installs the Chromium runtime and its Linux system dependencies)
 bash scripts/ci/qa.sh
 
@@ -186,7 +210,7 @@ bash scripts/ci/secrets.sh
 bash scripts/ci/image.sh
 ```
 
-For the browser suite on Windows, use the local setup above with a disposable database. Run `uv run --locked playwright install chromium` once and then `uv run --locked pytest -q`. Pytest starts and stops its own loopback web server.
+For the full suite on Windows, use the local setup above with a disposable PostgreSQL cluster. Run `npm --prefix infra/neon ci` and `uv run --locked playwright install chromium` before `uv run --locked pytest -q`. Pytest starts and stops its own loopback web server.
 
 ### Merge checklist
 

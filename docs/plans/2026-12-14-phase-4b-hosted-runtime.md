@@ -3,16 +3,16 @@
 > **For agentic workers** After owner approval, use Superpowers subagent-driven-development with test-driven development. Work in task order. Each milestone ends with independent specification and code-quality review, fixes and scoped re-review. Only the coordinating agent may commit, subject to explicit authorization.
 
 - **Roadmap phase** [4B · Hosted runtime implementation](../ROADMAP.md#phase-timeline) within Phase 4
-- **Status** In progress
+- **Status** Completed locally
 - **Created** 2026-12-14
 - **Last updated** 2026-12-15
-- **Completed** Open
+- **Completed** 2026-12-15 (local simulation only)
 
 **Goal** Rehearse the approved monthly, on-demand and encrypted backup paths on an isolated local system while the dashboard can sleep.
 
 **Architecture** Neon schedules a due check through a restricted Railway dispatcher. A private Django worker processes committed work against Singapore PostgreSQL 17. The website wakes that worker directly after owner submissions. A separate Neon Function drains sealed backup requests into one private Railway bucket. Use local substitutes throughout this plan.
 
-**Tech stack** Existing Python 3.13, Django 5.2, Psycopg 3, PyNaCl, Gunicorn, WhiteNoise, PostgreSQL 17, uv, pytest, Playwright and Docker. Proposed additions are TypeScript on Node.js 24 for both Functions, npm lockfile, pg and the modular S3 client for export only.
+**Tech stack** Existing Python 3.13, Django 5.2, Psycopg 3, PyNaCl, Gunicorn, WhiteNoise, PostgreSQL 17, uv, pytest, Playwright and Docker. Added TypeScript on Node.js 24 for both Functions, npm lockfile, pg and the modular S3 client for export only.
 
 **Spec and evidence** [Approved design](../superpowers/specs/2026-12-14-hosting-architecture-design.md), [foundation](../PILLAR.md), [F-01–F-07 and backups](../FEATURES.md), [technical blueprint](../TECH.md), [validation gates](../VALIDATION.md), [provider decision](../hosting-sandbox-research.md), [local prerequisite](2026-12-12-phase-4-local-readiness.md), [runbook](../../infra/validation/runbook.md). Reuse only the failure cases from the [superseded Google draft](2026-12-12-idle-scheduling-zero-charge.md).
 
@@ -41,6 +41,8 @@
 | [Outbound restrictions](https://docs.railway.com/networking/outbound-networking) | Free excludes SMTP. Leave independent monitoring and email providers unselected. Simulated signals cannot prove delivery. |
 
 ## Files and responsibilities
+
+**15 December 2026 clarification.** [Railway excludes new services from legacy Config as Code](https://docs.railway.com/infrastructure-as-code). Keep the three proposed TOML files as testable service inventories and document dashboard mapping. They cannot configure the platform by themselves. No IaC reconciliation or deployment is authorized.
 
 Paths below use `app/` for `src/megalogin/`, `fn/` for `infra/neon/` and `lab/` for `infra/validation/`. Brace groups list individual files. New names and operating intervals are proposals.
 
@@ -167,12 +169,12 @@ For each unchecked behavior step, give a fresh implementer the listed files, inp
 
 **Files** Add `infra/railway/{web,dispatcher,worker}.toml`, `lab/hosted-environment.md`, `tests/test_hosted_inventory.py` and `scripts/ci/functions.sh`. Review `fn/{scheduler,exporter}/neon.ts`, `Dockerfile`, `.dockerignore`, `.github/workflows/pr-ci.yml`, `scripts/ci/{qa,image,secrets}.sh`. Update `lab/runbook.md`, `README.md`, governing docs and this ledger.
 
-- [ ] Run `uv run --locked pytest -q tests/test_hosted_inventory.py` red for unsafe settings, public worker, extra service, shared credentials, enabled schedules, auto-deploy, absent cleanup or paid fallback. Prepare inert config examples using the existing image and explicit per-service entry points. Include only placeholder variables, build/runtime separation, role and route matrix, trigger identities, retry limits and kill switches. Keep Functions deployment separate from CI. Add locked Node checks to the existing QA path without weakening the five checks.
-- [ ] Document a future separately approved cardless Free preflight. Check actual regions, grants, effective injected environment, PG17 connectivity, trusted ingress, protected private wake, true conditional PUT, bucket suspension and shared quota enforcement. Require a real monthly occurrence with owner computer off, web asleep and database idle. Separate synthetic rehearsals from witnessed independent alerts and application receipt. Stop on uncertainty, payment, forced upgrade or failed isolation.
-- [ ] Document abort and teardown order. Disable triggers and hints, stop new claims, reconcile uncertain work, revoke access, inventory pending objects, remove only approved resources and verify absence including retention windows, delayed usage and the first closed cycle. No commands against actual infrastructure. Repeat inventory tests green.
-- [ ] Obtain independent whole-change specification and quality reviews. Reproduce findings red, fix, re-run affected checks and obtain scoped re-review. Freeze implementation, migrations and test inventory. Run the full matrix below, finishing with one consolidated regression on a fresh PG17 database. Repeat affected verification and the consolidated run after any behavioral fix.
+- [x] Run `uv run --locked pytest -q tests/test_hosted_inventory.py` red for unsafe settings, public worker, extra service, shared credentials, enabled schedules, auto-deploy, absent cleanup or paid fallback. Prepare inert config examples using the existing image and explicit per-service entry points. Include only placeholder variables, build/runtime separation, role and route matrix, trigger identities, retry limits and kill switches. Keep Functions deployment separate from CI. Add locked Node checks to the existing QA path without weakening the five checks.
+- [x] Document a future separately approved cardless Free preflight. Check actual regions, grants, effective injected environment, PG17 connectivity, trusted ingress, protected private wake, true conditional PUT, bucket suspension and shared quota enforcement. Require a real monthly occurrence with owner computer off, web asleep and database idle. Separate synthetic rehearsals from witnessed independent alerts and application receipt. Stop on uncertainty, payment, forced upgrade or failed isolation.
+- [x] Document abort and teardown order. Disable triggers and hints, stop new claims, reconcile uncertain work, revoke access, inventory pending objects, remove only approved resources and verify absence including retention windows, delayed usage and the first closed cycle. No commands against actual infrastructure. Repeat inventory tests green.
+- [x] Obtain independent whole-change specification and quality reviews. Reproduce findings red, fix, re-run affected checks and obtain scoped re-review. Freeze implementation, migrations and test inventory. Run the full matrix below, finishing with one consolidated regression on a fresh PG17 database. Repeat affected verification and the consolidated run after any behavioral fix.
 
-**Evidence** Pending. Record exact commands, versions, durations, totals, review disposition and outstanding hosted gates.
+**Evidence** 15 December 2026. The five inventory tests failed before implementation, then passed in 2.25s. Eight altered Function definitions escaped the first inventory and all eight were caught after review. Final inventory 5 passed in 1.76s. Documented isolated owner bootstrap and dashboard mapping. The independent whole-branch review reproduced two early upload failures and two intercepted HTTPS teardown errors. Preserving uncertain claims and isolating ambient exporter settings yielded 101 focused passes in 177.14s. Both independent specification and quality re-reviews approved. [Final matrix and limits](../VALIDATION.md#15-december-2026--final-phase-4b-checks) cover fresh clusters, static and dependency checks, both image rehearsals and scans. First standalone Chromium run found an ephemeral worker key inherited from the controller's earlier role check, with 4 failures, 2 errors and 5 passes. Running each stage in its own process fixed the harness without changing tests. Chromium passed 11 in 169.53s. Final PG17.12 pytest -q --tb=short passed 819 in 647.78s with zero skips and all 678 original IDs preserved. Local scope only.
 
 ## Verification matrix
 
@@ -191,11 +193,11 @@ Use the [local setup](../../README.md) with disposable PG17 and generated role-s
 
 ## Acceptance criteria
 
-- [ ] M1–M4 demonstrate fail-closed configuration, least privilege, authenticated private execution, truthful status and precise expiry under concurrency.
-- [ ] M5–M6 demonstrate isolated Functions, schedule and backup parity, bounded retries, verified readback and safe cleanup using synthetic data.
-- [ ] M7–M8 demonstrate the complete local failure matrix, measurements, inert deployment configuration and a separately gated runbook.
-- [ ] Original test inventory retained, new coverage and consolidated run recorded. Independent reviews and scoped re-reviews have no unresolved required changes.
-- [ ] V-01 and V-02 remain open for actual hosted evidence. V-03 remains waived and unverified. Recovery, external delivery, cloud setup and live work carry no implied approval.
+- [x] M1–M4 demonstrate fail-closed configuration, least privilege, authenticated private execution, truthful status and precise expiry under concurrency.
+- [x] M5–M6 demonstrate isolated Functions, schedule and backup parity, bounded retries, verified readback and safe cleanup using synthetic data.
+- [x] M7–M8 demonstrate the complete local failure matrix, measurements, inert deployment configuration and a separately gated runbook.
+- [x] Original test inventory retained, new coverage and consolidated run recorded. Independent reviews and scoped re-reviews have no unresolved required changes.
+- [x] V-01 and V-02 remain open for actual hosted evidence. V-03 remains waived and unverified. Recovery, external delivery, cloud setup and live work carry no implied approval.
 
 ## Progress log
 
@@ -216,3 +218,4 @@ Resume at the first unchecked step after verifying the current working tree. App
 | 2026-12-14 | M5 · Neon Scheduled Function | Disabled scheduler verified through local dispatcher and worker, including the cutoff. | M6 exporter next. Prove actual isolation and ingress separately. |
 | 2026-12-15 | M6 · Separate exporter and bucket adapter | Local Node exporter and restricted storage adapter verified against Python ciphertext and a loopback bucket. | M7 integrated rehearsal next. Confirm provider write timing, conditional create and conditional delete before hosted use. |
 | 2026-12-15 | M7 · Integrated synthetic rehearsal and measurement | Isolated scheduled, owner, observer and backup fault scenarios passed. Recorded measurements and cadence trade-offs. | M8 configuration and final verification next. Actual consumption and independent external delivery remain unverified. |
+| 2026-12-15 | M8 · Hosted validation preparation and final regression | Completed local Phase 4B implementation and simulated verification. Consolidated 819 passed, 11 Chromium cases across ten suites. | V-01 and V-02 open. Hosted rehearsal, independent delivery and Phase 6 each require separate approval. V-03 remains waived and unverified. |

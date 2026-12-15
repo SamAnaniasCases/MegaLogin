@@ -343,6 +343,32 @@ def test_lost_put_and_final_stale_claim_use_readback(drain, store):
     assert not Execution.objects.exists()
 
 
+@pytest.mark.parametrize("attempt,lose_reply", [(1, False), (2, True)])
+def test_suspension_after_early_put_reconciles_without_rewriting(
+    attempt, lose_reply, drain, store
+):
+    row = request_manual(uuid4())
+    payload = bytes(row.payload)
+    if attempt == 2:
+        BackupRequest.objects.update(status="retry", attempts=1)
+    store.lose_reply = lose_reply
+    store.after_put = lambda: setattr(store, "suspended", True)
+    assert drain() == 0
+    for _ in range(2):
+        BackupRequest.objects.update(next_attempt_at=timezone.now())
+        assert drain() == 0
+    row.refresh_from_db()
+    assert row.status == "running" and row.attempts == attempt and row.claim
+    assert row.next_attempt_at > timezone.now() and not row.cleanup_pending
+    store.suspended = False
+    BackupRequest.objects.update(next_attempt_at=timezone.now())
+    assert drain() == 1
+    row.refresh_from_db()
+    assert row.status == "verified" and row.attempts == attempt and row.payload is None
+    assert store.calls == ["PUT", "GET", "GET", "GET", "GET"]
+    assert store.objects == {row.object_name.hex: payload}
+
+
 @pytest.mark.parametrize("stale", [True, False])
 def test_suspended_readback_preserves_final_upload(stale, drain, store):
     row = request_manual(uuid4())

@@ -187,12 +187,11 @@ export class Queue {
         .create(row.object_name, row.payload)
         .catch(() => undefined);
       const check = await this.readback(row);
-      // An immediate miss can race a late commit. Leave the final claim
-      // running until its 15-minute lease expires, without another PUT.
+      // Reconcile any possible write before spending another attempt while
+      // reads are unavailable. A final miss also gets a lease for late commits.
       if (
-        row.attempts === 3 &&
         write !== "rejected" &&
-        (check === "unavailable" || check === "missing")
+        (check === "unavailable" || (row.attempts === 3 && check === "missing"))
       )
         return false;
       ok = check === "match";

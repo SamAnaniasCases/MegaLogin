@@ -1,0 +1,29 @@
+# Review only. Also apply [modes] from ../validation/hosted-environment.md.
+dockerfile = "Dockerfile"
+auto_deploy = false
+replicas = 1
+sleep = true
+restart = "never"
+start = "python -m megalogin.config.start_hosted_web"
+ingress = "public-https"
+
+[env]
+PORT = "8080"
+DJANGO_SECRET_KEY = "<web_DJANGO_SECRET_KEY>"
+DJANGO_ALLOWED_HOST = "<DJANGO_ALLOWED_HOST>"
+DJANGO_CSRF_TRUSTED_ORIGIN = "<DJANGO_CSRF_TRUSTED_ORIGIN>"
+TRUSTED_PROXY_CIDR = "<TRUSTED_PROXY_CIDR>"
+POSTGRES_HOST = "<POSTGRES_HOST>"
+POSTGRES_PORT = "5432"
+POSTGRES_DB = "<POSTGRES_DB>"
+POSTGRES_USER = "phase4_web"
+POSTGRES_PASSWORD = "<web_POSTGRES_PASSWORD>"
+POSTGRES_SSLMODE = "verify-full"
+POSTGRES_SSLROOTCERT = "<POSTGRES_SSLROOTCERT>"
+CREDENTIAL_PUBLIC_KEY = "<CREDENTIAL_PUBLIC_KEY>"
+CREDENTIAL_KEY_VERSION = "<CREDENTIAL_KEY_VERSION>"
+BACKUP_PUBLIC_KEY = "<BACKUP_PUBLIC_KEY>"
+WAKE_WORKER_URL = "http://worker.railway.internal:8000"
+WAKE_QUEUED_KEY = "<WAKE_QUEUED_KEY>"
+WAKE_EXPORT_URL = "<WAKE_EXPORT_URL>"
+WAKE_EXPORT_WEB_KEY = "<WAKE_EXPORT_WEB_KEY>"
