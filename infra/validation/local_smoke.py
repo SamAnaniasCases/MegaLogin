@@ -145,6 +145,27 @@ with connection.cursor() as cur:
             raise AssertionError("Unexpected role authority")
 """
 
+CLEANUP_PROBE = """
+from django.db import connection, IntegrityError, transaction
+
+# Roll back the probe to keep both verified rows consistent with stored copies.
+with transaction.atomic(), connection.cursor() as cur:
+    cur.execute("SELECT session_user, current_user")
+    assert cur.fetchone() == ("phase4_cleanup", "phase4_cleanup")
+    cur.execute("UPDATE activity_backuprequest SET status='deleting' WHERE status='verified'")
+    assert cur.rowcount == 2
+    cur.execute("UPDATE activity_backuprequest SET status='expired' WHERE status='deleting'")
+    assert cur.rowcount == 2
+    try:
+        with transaction.atomic():
+            cur.execute("UPDATE activity_backuprequest SET status='verified' WHERE status='expired'")
+    except IntegrityError as exc:
+        assert exc.__cause__.sqlstate == "23514"
+    else:
+        raise AssertionError("Cleanup restored retired backups")
+    transaction.set_rollback(True)
+"""
+
 TLS_FAILURE = """
 from django.db import connection, OperationalError
 try:
@@ -513,6 +534,8 @@ assert BackupRequest.objects.filter(status='pending').count()==2""",
                 assert "0" in manage("worker", name)
             assert "Verified 2" in manage("backup", "export_backups")
             manage("cleanup", "prune_backups")
+            manage("cleanup", "shell", "-c", CLEANUP_PROBE)
+            print("Cleanup status reversal denied")
             no_sessions()
             print("Worker, exporter and cleanup exited successfully")
             print("Checking manual startup with a pending due receipt", flush=True)
