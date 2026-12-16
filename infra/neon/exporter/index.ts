@@ -1,6 +1,7 @@
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import { S3Client } from "@aws-sdk/client-s3";
 import { Client } from "pg";
+import { isSandboxMetadata } from "../metadata.ts";
 import { scheduledAt } from "../trigger.ts";
 import { Bucket, storage } from "./bucket.ts";
 import { Queue } from "./queue.ts";
@@ -45,7 +46,10 @@ function isolated(env: NodeJS.ProcessEnv) {
   ];
   return (
     Object.keys(env).every(
-      (name) => allowed.has(name) || (modes.has(name) && modes.get(name) === env[name]),
+      (name) =>
+        allowed.has(name) ||
+        (modes.has(name) && modes.get(name) === env[name]) ||
+        isSandboxMetadata(name, env[name]),
     ) &&
     secrets.every((value) => value?.trim()) &&
     new Set(secrets).size === secrets.length &&

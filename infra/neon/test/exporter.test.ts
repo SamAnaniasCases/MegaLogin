@@ -8,6 +8,7 @@ import { pathToFileURL } from "node:url";
 import { build } from "esbuild";
 import { exporter, database } from "../exporter/index.ts";
 import config from "../exporter/neon.ts";
+import { acceptedMetadata, metadata, rejectedMetadata } from "./metadata.ts";
 
 const key = () => randomBytes(32).toString("hex");
 const env = {
@@ -40,6 +41,35 @@ function sweep(minute = 15) {
     }),
   });
 }
+
+for (const fields of acceptedMetadata) {
+  test(`exporter drains once with metadata [${Object.keys(fields)}]`, async () => {
+    let calls = 0;
+    const settings = { ...env, ...fields };
+    const response = await exporter(settings, async () => ++calls).fetch(sweep());
+    assert.equal(response.status, 202);
+    assert.equal(calls, 1);
+    for (const role of ["backup", "cleanup"] as const) {
+      const params = database(settings, role);
+      assert.equal(params.host, env.EXPORT_HOST);
+      assert.equal(params.user, `phase4_${role}`);
+    }
+  });
+}
+
+test("exporter rejects malformed metadata and unexpected authority before draining", async () => {
+  let calls = 0;
+  for (const fields of [
+    ...rejectedMetadata,
+    { ...metadata, WAKE_SCHEDULER_KEY: key() },
+    { ...metadata, WAKE_DUE_KEY: key() },
+  ]) {
+    const handler = exporter({ ...env, ...fields }, async () => ++calls);
+    assert.equal((await handler.fetch(sweep())).status, 503);
+    assert.equal(calls, 0);
+  }
+});
+
 test("only a validated independent sweep or signed empty hint may drain", async () => {
   let calls = 0;
   const run = (req: Request, settings: NodeJS.ProcessEnv = env) =>

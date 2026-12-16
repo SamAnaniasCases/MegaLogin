@@ -1,5 +1,6 @@
 import { createHash, createHmac, randomBytes } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
+import { isSandboxMetadata } from "../metadata.ts";
 import { scheduledAt, type Schedule } from "../trigger.ts";
 
 const runtime = {
@@ -124,7 +125,10 @@ export function scheduler(env: NodeJS.ProcessEnv, clock: Runtime = runtime) {
         !origin ||
         !dispatcher.test(origin) ||
         Object.keys(env).some(
-          (name) => !allowed.has(name) && !(modes.has(name) && modes.get(name) === env[name]),
+          (name) =>
+            !allowed.has(name) &&
+            !(modes.has(name) && modes.get(name) === env[name]) &&
+            !isSandboxMetadata(name, env[name]),
         )
       ) {
         return new Response(null, { status: 503 });

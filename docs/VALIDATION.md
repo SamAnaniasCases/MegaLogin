@@ -1,6 +1,6 @@
 # MegaLogin validation
 
-Last reviewed **14 December 2026**. [PILLAR](PILLAR.md), [FEATURES](FEATURES.md) and [TECH](TECH.md) govern one private website owner and multiple personally owned, individually eligible accounts. P-02 stays out. See the [roadmap](ROADMAP.md) and [local prerequisite plan](plans/2026-12-12-phase-4-local-readiness.md).
+Last reviewed **15 December 2026**. [PILLAR](PILLAR.md), [FEATURES](FEATURES.md) and [TECH](TECH.md) govern one private website owner and multiple personally owned, individually eligible accounts. P-02 stays out. See the [roadmap](ROADMAP.md) and [local prerequisite plan](plans/2026-12-12-phase-4-local-readiness.md).
 
 | Check | Status | Evidence still needed |
 | --- | --- | --- |
@@ -9,6 +9,38 @@ Last reviewed **14 December 2026**. [PILLAR](PILLAR.md), [FEATURES](FEATURES.md)
 | V-03 · MEGA permission and inactivity credit | Waived by owner (unverified) | Preserve the 7 December personal waiver and reassess immediately if MEGA replies. |
 
 **Owner decision, 14 December 2026.** [Approved hosting design](superpowers/specs/2026-12-14-hosting-architecture-design.md) for a single owner, with strict zero-charge exposure, no paid account and no required subscription. Railway Free hosts web, dispatcher and private worker. Neon Free provides PG17 in Singapore, a scheduled Function and a separate export Function. Railway Storage Buckets hold encrypted copies. GitHub Actions stays CI-only. Application recovery strategy is deferred for this milestone. The Oregon and Google Cloud material is historical. No provider account creation, payment verification, scheduled deployment or external delivery has been authorized. No cloud measurements exist.
+
+## Phase 4C preflight
+
+**15 December 2026 · Verified merge.** [PR #11](https://github.com/SamAnaniasCases/MegaLogin/pull/11) merged nine commits from `codex/phase4b-hosted-runtime`. GitHub and remote main agreed on `dc4ea72897307204c4769ddd5b3f8b7503386ba8`. Its parents are `6a99679df35a32b449768606630911cea2c4901a` and PR head `e905a5a6d2cb14254cbb4eaa2eccbff411de6f26`. Head and merge both have tree `5cf1c89192f3d19b7ade09d04bb134d54e590aa6`. No later main revision at inspection. GitHub reported a public repository. Keep trial identifiers and raw evidence outside Git.
+
+**Hosted CI.** [Run 49547872360](https://github.com/SamAnaniasCases/MegaLogin/actions/runs/49547872360) targeted the PR head. One matching branch run, attempt 1, no failed jobs or reruns observed. No separate main run claimed. The [workflow](../.github/workflows/pr-ci.yml) runs on pull requests to main.
+
+| Job | Conclusion | Evidence |
+| --- | --- | --- |
+| [Scaffold QA](https://github.com/SamAnaniasCases/MegaLogin/actions/runs/49547872360/job/152553860121) | Success | Node 24.22.3 setup, [functions.sh](../scripts/ci/functions.sh) and [qa.sh](../scripts/ci/qa.sh) steps succeeded. Logs show 12 Node passes, 5 overlapping integration-filter entries, zero npm vulnerabilities and 819 pytest passes in 190.50 s. |
+| [Dependency audit](https://github.com/SamAnaniasCases/MegaLogin/actions/runs/49547872360/job/152553859543) | Success | Locked Python audit |
+| [Image migration and scan](https://github.com/SamAnaniasCases/MegaLogin/actions/runs/49547872360/job/152553859934) | Success | Image migration, command checks and Trivy gate |
+| [Secret scan](https://github.com/SamAnaniasCases/MegaLogin/actions/runs/49547872360/job/152553859829) | Success | Gitleaks PR range and directory gate |
+| [PR baseline](https://github.com/SamAnaniasCases/MegaLogin/actions/runs/49547872360/job/152556667929) | Success | All four prerequisites successful |
+
+All five jobs had a [Node 20 deprecation warning](https://github.blog/changelog/2025-09-19-deprecation-of-node-20-on-github-actions-runners/). GitHub forced the pinned checkout action in the first four and upload-artifact in the baseline onto Node 24. Review pinned updates separately. The Function test runtime itself used Node 24.
+
+**Locally validated.** Fresh collection preserved [819 sorted node IDs](plans/2026-12-15-phase-4c-pytest-ids.txt), including all 678 from the archived first parent and 11 Chromium cases in ten files. Local Node rerun passed 12. [Commands and checksums](plans/2026-12-15-phase-4c-hosted-sandbox-validation.md#task-m1--post-merge-verification). No repeated full PG17 or browser run in this documentation session.
+
+**Preflight on merged main.** An in-memory Node 24 probe imported both TypeScript handlers with synthetic settings, a fixed UTC clock of 22 December 2026 at 17:30, valid monthly 17:00 and sweep 17:15 envelopes and stubbed send/drain. Controls returned 202/202 and two combined stub calls. Adding each of `NEON_BRANCH`, `NEON_BRANCH_ID` and `NEON_FUNCTION_HOST_SUFFIX` individually returned 503/503 and zero calls. Each empty `DATABASE_URL` and `DATABASE_URL_UNPOOLED` independently gave the same required denial. These are local input tests. [Neon documents metadata injection](https://neon.com/docs/compute/functions/environment-variables) but its [configuration reference](https://neon.com/docs/reference/neon-ts#services) still conflicts on whether a database-free deployment exists. No secret filtering or runtime changes made.
+
+**Estimated and unresolved.** The [updated model](phase-4c-resource-model.md) reproduces the 30-minute one/five/incident estimates of 44.25 / 45.03 / 46.64 CU-hours. CPU scaling, header and payload traffic, shared credits, storage backlog and failed sleep can invalidate the apparent margin. [Provider and monitoring review](phase-4c-provider-review.md) records the official sources and required hosted proofs. No hosted consumption, wake, conditional storage, recovery, activation or delivery evidence. [Phase 4C](plans/2026-12-15-phase-4c-hosted-sandbox-validation.md) remains open. V-01 and V-02 are open.
+
+### Phase 4C local checks
+
+**15 December 2026 · Local only.** The owner prioritized a [paused synthetic website by 22 December Manila time](plans/2026-12-15-phase-4c-hosted-sandbox-validation.md#december-website-checkpoint). Independent monitoring, external email and backup timing experiments are deferred. No approval for cloud work or activation. Retain the existing backup and alarm rules for the eventual full rehearsal.
+
+**Function compatibility.** On the local Phase 4C branch, valid fixture metadata individually and together now gives 202 and one stub call per handler. Malformed fields, unknown names, incompatible roles, forbidden modes and either owner URL including empty values still give 503 and no call. All 24 Node tests passed after [nine expected red tests](plans/2026-12-15-phase-4c-hosted-sandbox-validation.md#task-m2a--local-function-compatibility). Both bundles and dependency audits passed. No evidence yet that Neon can omit owner credentials, inject only compatible metadata or isolate the two roles.
+
+**Verification.** [Phase 4C progress log](plans/2026-12-15-phase-4c-hosted-sandbox-validation.md#progress-log) records the commands and exceptions. All 819 original IDs passed on PostgreSQL 17.12 in 939.83 s, including 11 Chromium cases in ten suites. Ruff, mypy, Django checks, schema application, Node 24, both audits, Docker, Trivy and Gitleaks passed. Full-profile local smoke verified role restrictions, TLS and private replay handling. The integrated rehearsal exercised one, five and fault workloads with local simulated services, encrypted export and no scheduled web requests. No cloud, external delivery or active schedules.
+
+**Paused launch remains blocked.** Offline startup controls passed with complete synthetic settings. Both hosted roles rejected missing exporter settings and the private worker also rejected a missing due key. Seven refusal cases confirmed. The [manual profile proposal](plans/2026-12-15-phase-4c-hosted-sandbox-validation.md#task-m2b--proposed-paused-profile-awaiting-explicit-runtime-approval) is pending. No change to the Django runtime or backup policy. The website checkpoint still needs local validation of that path, continuing Free eligibility and separate cloud approvals. V-01 and V-02 remain open.
 
 ## V-02 · Zero-subscription hosting
 

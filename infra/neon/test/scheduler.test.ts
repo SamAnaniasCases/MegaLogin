@@ -7,6 +7,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { build } from "esbuild";
 import { scheduler } from "../scheduler/index.ts";
 import config from "../scheduler/neon.ts";
+import { acceptedMetadata, metadata, rejectedMetadata } from "./metadata.ts";
 
 const ids = {
   monthly: `trigger-${randomUUID()}`,
@@ -86,6 +87,29 @@ function fixture(statuses: (number | Error | Response)[] = [202], oversleep = 0)
   };
   return { run, calls, sent, advanceTo };
 }
+
+for (const fields of acceptedMetadata) {
+  test(`scheduler wakes only the configured dispatcher with metadata [${Object.keys(fields)}]`, async () => {
+    const { run, calls } = fixture();
+    assert.equal((await run(request(), { ...env, ...fields })).status, 202);
+    assert.deepEqual(
+      calls.map((call) => call.url),
+      [`${env.WAKE_DISPATCHER_URL}/v1/due`],
+    );
+  });
+}
+
+test("scheduler rejects malformed metadata and unexpected authority before sending", async () => {
+  const { run, calls } = fixture();
+  for (const fields of [
+    ...rejectedMetadata,
+    { ...metadata, EXPORT_PASSWORD: "synthetic" },
+    { ...metadata, WAKE_EXPORT_WEB_KEY: randomBytes(32).toString("hex") },
+  ]) {
+    assert.equal((await run(request(), { ...env, ...fields })).status, 503);
+    assert.equal(calls.length, 0);
+  }
+});
 
 test("untrusted ingress, authority leakage and schedule mismatches make zero calls", async () => {
   const { run, calls } = fixture();
@@ -269,7 +293,11 @@ test("integration: scheduler entry and disabled schedules are isolated", async (
     metafile: true,
     write: false,
   });
-  assert.deepEqual(Object.keys(metafile.inputs).sort(), ["scheduler/index.ts", "trigger.ts"]);
+  assert.deepEqual(Object.keys(metafile.inputs).sort(), [
+    "metadata.ts",
+    "scheduler/index.ts",
+    "trigger.ts",
+  ]);
   for (const output of Object.values(metafile.outputs)) {
     for (const dependency of output.imports)
       assert.match(dependency.path, /^node:(crypto|timers\/promises)$/);
