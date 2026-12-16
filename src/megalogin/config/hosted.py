@@ -58,7 +58,8 @@ def trusted_ingress(
         if (
             peer not in TRUSTED_PROXY
             or meta.get("HTTP_HOST", "").lower() != ALLOWED_HOSTS[0]
-            or meta.get("HTTP_X_FORWARDED_HOST", ALLOWED_HOSTS[0]) != ALLOWED_HOSTS[0]
+            or meta.get("HTTP_X_FORWARDED_HOST", ALLOWED_HOSTS[0]).lower()
+            != ALLOWED_HOSTS[0]
             or meta.get("HTTP_X_FORWARDED_PORT", "443") != "443"
             or meta.get("HTTP_X_FORWARDED_PROTO") != "https"
             or any(

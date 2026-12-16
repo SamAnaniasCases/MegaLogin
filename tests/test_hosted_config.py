@@ -184,6 +184,8 @@ for name, value in [
     ("DJANGO_CSRF_TRUSTED_ORIGIN", "http://site.example.invalid"),
     ("DJANGO_CSRF_TRUSTED_ORIGIN", "https://other.example.invalid"),
     ("TRUSTED_PROXY_CIDR", "0.0.0.0/0"), ("TRUSTED_PROXY_CIDR", ""),
+    ("TRUSTED_PROXY_CIDR", "::/0"), ("TRUSTED_PROXY_CIDR", "100.64.0.0/33"),
+    ("TRUSTED_PROXY_CIDR", "100.64.0.1/10"), ("TRUSTED_PROXY_CIDR", "not-a-network"),
 ]:
     os.environ[name] = value
     try:
@@ -229,6 +231,64 @@ for invalid in [
 assert client.get("/probe-canary", **headers).status_code == 404
 logging.getLogger("django.request").error("probe-canary")
 logging.getLogger("psycopg").error("probe-canary")
+""",
+    )
+
+
+def test_ingress_matches_both_hosts_case_insensitively(hosted):
+    run_isolated(
+        hosted,
+        """
+import django
+django.setup()
+from django.test import Client
+client = Client(HTTP_HOST="Site.Example.INVALID", HTTP_X_FORWARDED_PROTO="https")
+path = "/static/vendor/bootstrap/bootstrap.min.css"
+assert client.get(path, HTTP_X_FORWARDED_HOST="site.example.invalid").status_code == 200
+assert client.get(path, HTTP_X_FORWARDED_HOST="SITE.example.Invalid").status_code == 200
+""",
+    )
+
+
+def test_ingress_requires_configured_socket_peer_even_with_client_headers(hosted):
+    hosted["TRUSTED_PROXY_CIDR"] = "100.64.0.0/10"
+    run_isolated(
+        hosted,
+        """
+import django
+django.setup()
+from django.test import Client
+client = Client(HTTP_HOST="site.example.invalid", HTTP_X_FORWARDED_PROTO="https",
+                HTTP_X_FORWARDED_FOR="100.64.0.1", HTTP_X_REAL_IP="100.64.0.1")
+path = "/static/vendor/bootstrap/bootstrap.min.css"
+assert client.get(path, REMOTE_ADDR="100.127.255.254").status_code == 200
+for peer in ("100.63.255.255", "100.128.0.0", "10.0.0.1", "bad-peer", ""):
+    assert client.get(path, REMOTE_ADDR=peer).status_code == 400
+""",
+    )
+
+
+def test_ingress_rejects_missing_conflicting_or_ambiguous_headers(hosted):
+    run_isolated(
+        hosted,
+        """
+import django
+django.setup()
+from django.test import Client
+client = Client(HTTP_HOST="site.example.invalid")
+path = "/static/vendor/bootstrap/bootstrap.min.css"
+assert client.get(path).status_code == 400
+for invalid in [
+    dict(HTTP_HOST=""), dict(HTTP_HOST="site.example.invalid,site.example.invalid"),
+    dict(HTTP_X_FORWARDED_HOST=""), dict(HTTP_X_FORWARDED_HOST="Site.example.invalid.evil"),
+    dict(HTTP_X_FORWARDED_HOST="Site.example.invalid:443"),
+    dict(HTTP_X_FORWARDED_PROTO="http"), dict(HTTP_X_FORWARDED_PROTO="https, https"),
+    dict(HTTP_X_FORWARDED_PORT=""), dict(HTTP_X_FORWARDED_PORT="443,80"),
+    dict(HTTP_FORWARDED="proto=https"), dict(HTTP_X_FORWARDED_SSL="on"),
+    dict(HTTP_X_FORWARDED_PROTOCOL="https"),
+]:
+    headers = dict(HTTP_X_FORWARDED_PROTO="https") | invalid
+    assert client.get(path, **headers).status_code == 400
 """,
     )
 
