@@ -56,6 +56,99 @@ def run_isolated(env, script):
     assert not result.stderr, "Unexpected diagnostic in hosted logs"
 
 
+@pytest.mark.parametrize("role", ["web", "worker", "migration"])
+def test_hosted_stage_is_explicit_and_role_bound(hosted, role):
+    if role != "web":
+        hosted["DJANGO_SETTINGS_MODULE"] += "_" + role
+        hosted["POSTGRES_USER"] = "phase4_" + role
+        for name in (
+            "CREDENTIAL_PUBLIC_KEY",
+            "CREDENTIAL_KEY_VERSION",
+            "WAKE_WORKER_URL",
+            "WAKE_EXPORT_WEB_KEY",
+        ):
+            del hosted[name]
+    if role == "worker":
+        hosted["WAKE_EXPORT_WORKER_KEY"] = secrets.token_hex(32)
+        hosted["WAKE_DUE_KEY"] = secrets.token_hex(32)
+        hosted["CREDENTIAL_PRIVATE_KEY"] = encoded(PrivateKey.generate())
+    elif role == "migration":
+        for name in ("BACKUP_PUBLIC_KEY", "WAKE_QUEUED_KEY", "WAKE_EXPORT_URL"):
+            del hosted[name]
+    run_isolated(
+        hosted,
+        """
+import os, runpy
+from django.core.exceptions import ImproperlyConfigured
+module = os.environ["DJANGO_SETTINGS_MODULE"]
+full = runpy.run_module(module)
+for value in ("", "MANUAL", " manual", "manual ", "manual\\n", "full", "manual"):
+    os.environ["HOSTED_STAGE"] = value
+    try:
+        runpy.run_module(module)
+    except ImproperlyConfigured:
+        pass
+    else:
+        raise AssertionError("Invalid stage or mixed settings accepted")
+assert full["HOSTED_MANUAL_STAGE"] is False
+""",
+    )
+
+
+@pytest.mark.parametrize("role", ["web", "worker"])
+def test_manual_stage_requires_isolated_queued_wakes(hosted, role):
+    hosted["HOSTED_STAGE"] = "manual"
+    del hosted["WAKE_EXPORT_URL"], hosted["WAKE_EXPORT_WEB_KEY"]
+    if role == "worker":
+        hosted["DJANGO_SETTINGS_MODULE"] += "_worker"
+        hosted["POSTGRES_USER"] = "phase4_worker"
+        del hosted["CREDENTIAL_PUBLIC_KEY"], hosted["CREDENTIAL_KEY_VERSION"]
+        del hosted["WAKE_WORKER_URL"]
+        hosted["CREDENTIAL_PRIVATE_KEY"] = encoded(PrivateKey.generate())
+    run_isolated(
+        hosted,
+        """
+import django, os, runpy, secrets
+from django.core.exceptions import ImproperlyConfigured
+from unittest.mock import patch
+module = os.environ["DJANGO_SETTINGS_MODULE"]
+web = module.endswith(".hosted")
+cases = [
+    ("HOSTED_STAGE", None), ("HOSTED_STAGE", "Manual"), ("HOSTED_STAGE", ""),
+    ("WAKE_QUEUED_KEY", None), ("WAKE_QUEUED_KEY", ""),
+    ("WAKE_QUEUED_KEY", os.environ["POSTGRES_PASSWORD"]),
+    ("POSTGRES_USER", "phase4_worker" if web else "phase4_web"),
+    ("POSTGRES_SSLMODE", "require"), ("MEGA_SCHEDULING_ENABLED", "true"),
+    ("MEGA_LIVE_ENABLED", "true"), ("NOTICE_MODE", "live"),
+    ("BACKUP_PUBLIC_KEY", None), ("BACKUP_PRIVATE_KEY", ""),
+    ("CREDENTIAL_PUBLIC_KEY" if web else "CREDENTIAL_PRIVATE_KEY", None),
+    ("WAKE_WORKER_URL", None if web else "http://worker.railway.internal:8000"),
+    ("WAKE_WORKER_URL", "https://public.invalid"),
+]
+for name in ("WAKE_DUE_KEY", "WAKE_EXPORT_WORKER_KEY", "WAKE_EXPORT_WEB_KEY"):
+    cases.extend([(name, ""), (name, secrets.token_hex(32))])
+cases.extend([("WAKE_EXPORT_URL", ""),
+    ("WAKE_EXPORT_URL", "https://br-local-exporter.compute.cell.ap-southeast-1.aws.neon.tech")])
+for name, value in cases:
+    with patch.dict(os.environ):
+        if value is None:
+            del os.environ[name]
+        else:
+            os.environ[name] = value
+        try:
+            runpy.run_module(module)
+        except ImproperlyConfigured:
+            pass
+        else:
+            raise AssertionError(name)
+django.setup()
+from django.conf import settings
+assert settings.HOSTED_MANUAL_STAGE is True and settings.HOSTED_WAKES is True
+assert settings.DATABASES["default"]["OPTIONS"]["sslmode"] == "verify-full"
+""",
+    )
+
+
 def test_hosted_rejects_unsafe_configuration(hosted):
     run_isolated(
         hosted,

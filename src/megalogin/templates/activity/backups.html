@@ -11,13 +11,16 @@
 <main class="container py-4" style="max-width: 48rem">
   <a href="{% url 'dashboard' %}">Back to dashboard</a>
   <h1 class="mt-4 h2">Backups</h1>
+  {% if manual_backups %}{% include "activity/_manual_stage.html" %}{% endif %}
   <p>Save an encrypted copy of local settings and activity without starting a sign-in. Credentials and MEGA files are excluded.</p>
   <form method="post" action="{% url 'back_up_now' %}">
     {% csrf_token %}
     <input type="hidden" name="action" value="{{ action }}">
     <button class="btn btn-primary">Back up now</button>
   </form>
-  <p class="small text-body-secondary mt-2">You can close this page while the export waits for the local worker. Refresh to check progress.</p>
+  {% if not manual_backups %}
+    <p class="small text-body-secondary mt-2">You can close this page while the export waits for the local worker. Refresh to check progress.</p>
+  {% endif %}
   {% timezone "Asia/Manila" %}
   {% for group in groups %}
   <section class="border-top py-3">
@@ -32,7 +35,7 @@
       <dt class="col-sm-5">Available copies</dt><dd class="col-sm-7">{{ group.available }} of 3{% if group.expiry %} · Next expiry {{ group.expiry|date:"j M Y, H:i" }}{% endif %}</dd>
     </dl>
     {% if group.cleanup %}<p class="text-warning-emphasis">Storage cleanup pending.</p>{% endif %}
-    {% if group.latest.status == 'failed' %}<p role="alert">The latest request failed. Check the local backup setup.</p>{% endif %}
+    {% if group.latest.status == 'failed' %}<p role="alert">The latest request failed. Check the {% if not manual_backups %}local {% endif %}backup setup.</p>{% endif %}
   </section>
   {% endfor %}
   {% endtimezone %}

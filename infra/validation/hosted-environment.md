@@ -2,6 +2,12 @@
 
 **Local proposal only.** No account, provisioning, deployment, trigger registration, external signal or live access is authorized. The [runbook](runbook.md#hosted-rehearsal-gates) covers approvals, witnessed tests and teardown. Keep V-01 and V-02 open.
 
+## Manual website first
+
+Use the web and worker inventories only, with the four modes below. On each service **remove** the names in the manual omit list entirely, even empty assignments. Add only `HOSTED_STAGE=manual`. The services and omit arrays are operator instructions. Both services require the paired queued key, only web gets the private worker URL. Use the unchanged isolated migration process without HOSTED_STAGE. No dispatcher, Functions, bucket, schedule registration or outside monitoring is required for this attended stage. Keep the worker private. Follow the [manual checks and transition](runbook.md#attended-manual-website).
+
+The remaining inventory describes full operation. Stage must be absent in full operation. An empty string or any explicit value other than manual is invalid. Both stages require the same build, placement, proxy and database safeguards. Confirm [edge isolation](../../docs/phase-4c-provider-review.md#railway-edge-verification-at-m6-and-m7) separately.
+
 ## Apply and verify after separate approval
 
 The [web](../railway/web.toml), [dispatcher](../railway/dispatcher.toml) and [worker](../railway/worker.toml) files are inert checklists. [Railway excludes new services from legacy Config as Code](https://docs.railway.com/infrastructure-as-code) and ends legacy reads on 1 January 2027. No provider consumes these inventories. Stop if any control below cannot be verified.
@@ -37,6 +43,11 @@ teardown = [
   "disable-triggers-and-hints", "stop-claims", "reconcile", "revoke",
   "inventory-objects", "remove-approved-fixtures", "verify-absence-and-cycle-close",
 ]
+
+[manual]
+HOSTED_STAGE = "manual"
+services = ["web", "worker"]
+omit = ["WAKE_EXPORT_URL", "WAKE_EXPORT_WEB_KEY", "WAKE_EXPORT_WORKER_KEY", "WAKE_DUE_KEY"]
 
 [modes]
 MEGA_MODE = "simulated"

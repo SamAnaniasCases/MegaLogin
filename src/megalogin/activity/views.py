@@ -4,6 +4,7 @@ import uuid
 from typing import Any, TypeVar
 
 from django import forms
+from django.conf import settings
 from django.http import (
     Http404,
     HttpRequest,
@@ -22,6 +23,7 @@ from megalogin.accounts.views import (
     build_dashboard_context,
     build_link_entries,
     format_schedule_instant,
+    manual_backup_summary,
 )
 from megalogin.activity import history
 from megalogin.activity.calendar import InvalidScheduleInputError
@@ -74,6 +76,20 @@ def _require_owner() -> Owner:
     if owner is None:
         raise Http404("Owner not found.")
     return owner
+
+
+def _paused_schedule_response(request: HttpRequest) -> HttpResponseBase:
+    if request.method == "GET":
+        return redirect("dashboard")
+    return render(
+        request,
+        "accounts/dashboard.html",
+        build_dashboard_context(
+            request,
+            automation_error="Schedule changes are unavailable while monthly automation is paused.",
+        ),
+        status=409,
+    )
 
 
 @no_store
@@ -269,6 +285,8 @@ def link_schedule_view(
     request: HttpRequest,
     link_id: uuid.UUID,
 ) -> HttpResponseBase:
+    if settings.HOSTED_MANUAL_STAGE:
+        return _paused_schedule_response(request)
     owner = _require_owner()
     try:
         link = get_owner_mega_link(owner, link_id=link_id)
@@ -378,6 +396,8 @@ def link_schedule_enable_view(
     request: HttpRequest,
     link_id: uuid.UUID,
 ) -> HttpResponseBase:
+    if settings.HOSTED_MANUAL_STAGE:
+        return _paused_schedule_response(request)
     owner = _require_owner()
     try:
         link = get_owner_mega_link(owner, link_id=link_id)
@@ -537,6 +557,8 @@ def calendar_transition(request: HttpRequest) -> HttpResponseBase:
     from .calendar import next_shared_slot
     from .transition import confirm_transition, preview_transition
 
+    if settings.HOSTED_MANUAL_STAGE:
+        return _paused_schedule_response(request)
     owner = _require_owner()
     error = ""
     if request.method == "POST":
@@ -582,7 +604,12 @@ def backups(request: HttpRequest) -> HttpResponseBase:
         )
         latest = requests.first()
         ttl = None if category == "monthly" else LIFETIME
-        if latest and ttl and latest.requested_at + ttl <= now:
+        if (
+            latest
+            and ttl
+            and latest.requested_at + ttl <= now
+            and (not settings.HOSTED_MANUAL_STAGE or latest.status == "verified")
+        ):
             latest.status = "expired"
         copies = list(requests.filter(status="verified").exclude(expired(now))[:3])
         groups.append(
@@ -599,7 +626,13 @@ def backups(request: HttpRequest) -> HttpResponseBase:
             )
         )
     return render(
-        request, "activity/backups.html", {"groups": groups, "action": uuid.uuid4()}
+        request,
+        "activity/backups.html",
+        {
+            "groups": groups,
+            "action": uuid.uuid4(),
+            "manual_backups": manual_backup_summary(),
+        },
     )
 
 

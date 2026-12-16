@@ -19,6 +19,8 @@ _FORBIDDEN = set(
 
 
 def _isolated() -> bool:
+    if "HOSTED_STAGE" in os.environ:
+        return False
     allowed = {"WAKE_SCHEDULER_KEY", "WAKE_DUE_KEY", "WAKE_WORKER_URL", "GPG_KEY"}
     modes = {
         "MEGA_MODE": "simulated",

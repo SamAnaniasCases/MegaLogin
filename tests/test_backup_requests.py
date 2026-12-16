@@ -1,10 +1,12 @@
 import base64
+import hashlib
 import json
 from datetime import timedelta
 from uuid import uuid4
 
 import pytest
-from django.db import transaction
+from django.db import connection, transaction
+from django.test.utils import CaptureQueriesContext
 from nacl.public import PrivateKey, SealedBox
 from test_activity_batch import DUE, run
 from test_activity_execution_worker import (
@@ -105,6 +107,37 @@ def test_failed_last_item_still_exports(backup_key):
     payload = unpack(backup_key, request)
     assert sorted(x["disposition"] for x in payload["items"]) == ["failed", "skipped"]
     assert models.BackupRequest.objects.filter(category="automatic").count() == 4
+
+
+@pytest.mark.parametrize("role", ["web", "worker"])
+def test_manual_stage_seals_without_export_or_notify(
+    backup_key, settings, monkeypatch, role
+):
+    from megalogin.activity.backup_requests import request_manual
+    from megalogin.runtime import wake
+
+    settings.HOSTED_MANUAL_STAGE = True
+    settings.PROCESS_ROLE = role
+    settings.HOSTED_WAKES = True
+    monkeypatch.setattr(
+        wake, "post_export", lambda role: pytest.fail("Export attempted")
+    )
+    owner = _create_owner()
+    public, _ = _generate_keypair_b64()
+    with CaptureQueriesContext(connection) as queries:
+        with transaction.atomic():
+            request_manual(uuid4())
+            transaction.set_rollback(True)
+        link = _create_link(owner, public)
+        request_manual(uuid4())
+    assert not any("NOTIFY" in q["sql"].upper() for q in queries)
+    requests = list(models.BackupRequest.objects.order_by("pk"))
+    assert [r.category for r in requests] == ["automatic", "manual"]
+    for request in requests:
+        assert request.status == "pending" and request.verified_at is None
+        assert request.attempts == 0 and request.next_attempt_at == request.requested_at
+        assert request.digest == hashlib.sha256(request.payload).hexdigest()
+        assert unpack(backup_key, request)["links"][0]["ref"] == str(link.pk)
 
 
 def test_manual_idempotency(backup_key):

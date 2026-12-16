@@ -204,6 +204,112 @@ def test_private_scope_and_interruption(private, monkeypatch, client):
     assert models.WorkerWake.objects.get().scope == "queued"
 
 
+def test_manual_stage_only_accepts_fresh_queued_signatures(
+    private, settings, monkeypatch
+):
+    from megalogin.runtime import worker
+
+    settings.HOSTED_MANUAL_STAGE = True
+    monkeypatch.setattr(worker.supervisor, "wake", lambda: True)
+    event = secrets.token_hex(16)
+    # Even a valid signature from a previous full configuration cannot wake due work.
+    assert post(Hop.DUE, event) == 403
+    monkeypatch.delenv(Hop.DUE.key_name)
+    headers = wake.signed_headers(Hop.QUEUED, event)
+    assert post(Hop.QUEUED, event, path=Hop.DUE.path, headers=headers) == 403
+    assert post(Hop.QUEUED, event, headers=headers | {"X-Wake-Signature": ""}) == 403
+    assert not models.WorkerWake.objects.exists()
+    assert post(Hop.QUEUED, event, headers=headers) == 202
+    assert post(Hop.QUEUED, event, headers=headers) == 403
+    receipt = models.WorkerWake.objects.get()
+    assert receipt.scope == "queued" and receipt.generation == 1
+
+
+def test_manual_stage_restart_drains_only_queued_work(private, settings, monkeypatch):
+    from megalogin.runtime import drain
+
+    public, key = private
+    owner = _create_owner()
+    _setup_scheduled_link(owner, public, key, email="due@example.invalid")
+    monkeypatch.setattr(timezone, "now", lambda: DUE)
+    settings.HOSTED_MANUAL_STAGE = True
+    due = models.WorkerWake.objects.create(scope="due", event_id=secrets.token_hex(16))
+    link = _verify_link(owner, _create_link(owner, public), private_b64=key)
+    manual = request_manual_mega_test(owner, link_id=link.pk)
+    other = _create_link(owner, public, email="other@example.invalid")
+    verification = request_mega_link_verification(owner, link_id=other.pk)
+    queued = models.WorkerWake.objects.create(
+        scope="queued", event_id=secrets.token_hex(16)
+    )
+    supervisor = drain.Supervisor()
+    assert supervisor.wake()
+    supervisor.join(10)
+    for request in (manual, verification):
+        request.refresh_from_db()
+        assert request.overall_outcome == "successful"
+    queued.refresh_from_db()
+    assert queued.completed_at
+    # The supervisor catches errors to survive process loss. A second boot must
+    # also return cleanly without reaching the scheduled service's refusal.
+    drain.drain_wakes()
+    due.refresh_from_db()
+    assert due.completed_at is None and due.generation == 1
+    assert not models.MonthlyBatch.objects.exists()
+    assert not models.Execution.objects.filter(kind="scheduled").exists()
+
+
+def test_manual_stage_due_only_restart_returns_after_one_turn(private, settings):
+    from megalogin.runtime import drain
+
+    settings.HOSTED_MANUAL_STAGE = True
+    models.WorkerWake.objects.create(scope="due", event_id=secrets.token_hex(16))
+    turns = 0
+
+    def running():
+        nonlocal turns
+        turns += 1
+        return turns == 1
+
+    drain.drain_wakes(running=running)
+    assert turns == 1
+    assert models.WorkerWake.objects.get().completed_at is None
+
+
+def test_manual_to_full_restart_preserves_queued_work_and_snapshots(
+    private, settings, monkeypatch
+):
+    from megalogin.runtime import drain
+
+    settings.HOSTED_MANUAL_STAGE = True
+    settings.BACKUP_PUBLIC_KEY = _generate_keypair_b64()[0]
+    monkeypatch.setattr(wake, "send_wake", lambda *args: True)
+    hints = []
+    monkeypatch.setattr(wake, "post_export", lambda role: hints.append(role) or 202)
+    public, key = private
+    owner = _create_owner()
+    link = _verify_link(owner, _create_link(owner, public), private_b64=key)
+    manual = request_manual_mega_test(owner, link_id=link.pk)
+    models.WorkerWake.objects.create(scope="queued", event_id=secrets.token_hex(16))
+    pending = models.BackupRequest.objects.filter(status="pending")
+    sealed = list(pending.order_by("pk").values_list("pk", "payload"))
+    assert sealed and all(payload for _, payload in sealed) and not hints
+
+    # Operational preconditions before releasing an already-reviewed full worker.
+    assert not models.Schedule.objects.filter(is_enabled=True).exists()
+    assert not models.WorkerWake.objects.filter(scope="due", completed_at=None).exists()
+    settings.HOSTED_MANUAL_STAGE = False
+    drain.drain_wakes()
+    drain.drain_wakes()
+    manual.refresh_from_db()
+    assert manual.overall_outcome == "successful"
+    assert models.WorkerWake.objects.get().completed_at
+    assert models.Execution.objects.get() == manual
+    assert not models.MonthlyBatch.objects.exists()
+    assert hints == ["worker"]
+    for pk, payload in sealed:
+        assert pending.get(pk=pk).payload == payload
+
+
 def test_process_death_after_intent(private, settings, monkeypatch):
     from megalogin.runtime import drain
 

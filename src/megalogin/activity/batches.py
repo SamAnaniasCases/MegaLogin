@@ -11,6 +11,7 @@ from megalogin.mega.models import MegaCredential, MegaLink
 from .backup_requests import enqueue
 from .calendar import SHARED_ZONE, is_due_within_planned_local_day, shared_slot
 from .models import BatchItem, Execution, MonthlyBatch, Schedule, SharedCalendar
+from .services import require_monthly_automation
 
 # One direct worker connection per invocation. Session lock spans short commits.
 SCHEDULED_LOCK = 472301
@@ -35,6 +36,7 @@ def has_unfinished_work(now: datetime) -> bool:
 
 @transaction.atomic
 def start_batch(now: datetime, link_id: UUID | None) -> MonthlyBatch | None:
+    require_monthly_automation()
     local = now.astimezone(ZoneInfo(SHARED_ZONE))
     slot = shared_slot(local.year, local.month)
     if not is_due_within_planned_local_day(
@@ -62,6 +64,7 @@ def start_batch(now: datetime, link_id: UUID | None) -> MonthlyBatch | None:
 
 
 def collect_members(batch: MonthlyBatch, link_id: UUID | None) -> None:
+    require_monthly_automation()
     links = MegaLink.objects.filter(owner_id=batch.calendar_id)
     if link_id is not None:
         links = links.filter(pk=link_id)
@@ -112,6 +115,7 @@ def disposition(item: BatchItem, period: str) -> str:
 
 @transaction.atomic
 def finish_batches(now: datetime) -> None:
+    require_monthly_automation()
     for batch in (
         MonthlyBatch.objects.select_for_update()
         .filter(completed_at=None)

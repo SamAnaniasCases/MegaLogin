@@ -120,7 +120,7 @@ def enqueue(
         request.next_attempt_at = None
         request.payload = None
     request.save(update_fields=["status", "payload", "digest", "next_attempt_at"])
-    if request.status == "pending":
+    if request.status == "pending" and not settings.HOSTED_MANUAL_STAGE:
         transaction.on_commit(_wake_exporter)
     return request
 

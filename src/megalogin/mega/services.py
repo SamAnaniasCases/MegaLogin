@@ -5,6 +5,7 @@ import uuid
 from datetime import datetime
 from typing import cast
 
+from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.core.validators import EmailValidator
 from django.db import IntegrityError, transaction
@@ -185,6 +186,10 @@ def request_mega_link_verification(
                 Execution.STATUS_RUNNING,
             ],
         ).exists():
+            if settings.HOSTED_MANUAL_STAGE:
+                raise VerificationAlreadyInProgressError(
+                    "An earlier run is unresolved. Review its status before verifying."
+                )
             raise VerificationAlreadyInProgressError(
                 "A scheduled or manual MEGA run is currently in progress for this "
                 "account. Wait for it to finish before verifying."
