@@ -11,9 +11,12 @@ from django.conf import settings
 from django.contrib.auth import login, logout, update_session_auth_hash
 from django.contrib.auth.base_user import AbstractBaseUser
 from django.contrib.sessions.models import Session
+from django.db.models import Count, Q, Sum
+from django.db.models.functions import Length
 from django.http import HttpRequest, HttpResponseBase
 from django.shortcuts import redirect, render
 from django.urls import reverse
+from django.utils import timezone
 from django.views.decorators.http import require_http_methods, require_POST
 
 from megalogin.accounts.decorators import no_store, owner_required
@@ -30,13 +33,14 @@ from megalogin.accounts.throttling import (
     record_login_failure,
 )
 from megalogin.activity import history
+from megalogin.activity.backup_export import expired
 from megalogin.activity.deadlines import REQUEST_EXPIRED, retry_proof_for
 from megalogin.activity.history import (
     ActivityEntry,
     latest_unresolved_notice,
     notice_label,
 )
-from megalogin.activity.models import Execution, Schedule
+from megalogin.activity.models import BackupRequest, Execution, Schedule
 from megalogin.activity.outcomes import OutcomeDisplay, describe_outcome
 from megalogin.activity.services import latest_executions_by_link_id
 from megalogin.mega.models import MegaLink, MegaVerificationAttempt
@@ -465,19 +469,18 @@ def _build_schedule_display(
     has_schedule = schedule is not None
     schedule_enabled = schedule is not None and schedule.is_enabled
     can_enable_schedule = (
-        is_currently_verified
+        not settings.HOSTED_MANUAL_STAGE
+        and is_currently_verified
         and schedule is not None
         and not schedule.is_enabled
         and link.automation_state != MegaLink.AUTOMATION_IN_PROGRESS
     )
     if schedule is None:
         summary_label = "Not configured"
-        if is_currently_verified:
-            detail_text = "No participation saved for the 23rd at 01:00 Asia/Manila."
-        else:
-            detail_text = (
-                "No participation saved for the 23rd at 01:00 Asia/Manila. "
-                "Simulated scheduling stays off until verification is confirmed."
+        detail_text = "No participation saved for the 23rd at 01:00 Asia/Manila."
+        if not is_currently_verified and not settings.HOSTED_MANUAL_STAGE:
+            detail_text += (
+                " Simulated scheduling stays off until verification is confirmed."
             )
         return (
             has_schedule,
@@ -488,7 +491,14 @@ def _build_schedule_display(
             "None yet",
         )
 
-    if schedule.calendar_id is None:
+    if settings.HOSTED_MANUAL_STAGE:
+        summary_label = "Paused"
+        detail_text = (
+            "Participation is saved. You can still disable this schedule."
+            if schedule_enabled
+            else "Participation is disabled."
+        )
+    elif schedule.calendar_id is None:
         schedule_enabled = can_enable_schedule = False
         summary_label = "Awaiting confirmation"
         detail_text = "Review the shared schedule before this account can run."
@@ -561,6 +571,8 @@ def _build_automation_guidance_message(
     """Return owner guidance aligned to the link's automation and pause state."""
     state = link.automation_state
     if state == MegaLink.AUTOMATION_IN_PROGRESS:
+        if settings.HOSTED_MANUAL_STAGE:
+            return "Unresolved scheduled run. Review its outcome before taking further action."
         return (
             "A simulated scheduled MEGA run is currently in progress "
             "(MEGA_MODE=simulated, zero live MEGA calls). "
@@ -569,6 +581,8 @@ def _build_automation_guidance_message(
     if state == MegaLink.AUTOMATION_PAUSED:
         reason = _resolve_pause_reason(link, latest_execution, latest_manual_test)
         return f"{reason} {_AUTOMATION_PAUSED_SUFFIX}"
+    if settings.HOSTED_MANUAL_STAGE:
+        return "Monthly automation is paused for all accounts."
     if state == MegaLink.AUTOMATION_SCHEDULED:
         return (
             "Simulated monthly scheduling is active (MEGA_MODE=simulated, "
@@ -680,6 +694,8 @@ def _resolve_pause_reason(
             code in _VERIFICATION_INVALIDATING_PAUSE_CODES
             or causal_execution.signin_outcome == Execution.SIGNIN_AUTH_REQUIRED
         ):
+            if settings.HOSTED_MANUAL_STAGE:
+                return "Current credentials are verified. Monthly automation remains paused."
             if is_manual:
                 return (
                     "Paused after the previous manual test, though current credentials "
@@ -914,6 +930,17 @@ def _classify_execution_outcome(
     open_session_warning = bool(display.closure_warning)
     failure_code = latest_execution.failure_code
 
+    if settings.HOSTED_MANUAL_STAGE and status in (
+        Execution.STATUS_QUEUED,
+        Execution.STATUS_RUNNING,
+    ):
+        return (
+            "Unresolved scheduled run",
+            "Paused",
+            "The manual worker leaves this request untouched. Review its status before resuming automation.",
+            "warning",
+            False,
+        )
     if status == Execution.STATUS_QUEUED:
         return (
             "Scheduled run queued",
@@ -999,7 +1026,10 @@ def _classify_execution_outcome(
             "Outcome unconfirmed",
             "Unconfirmed",
             (
-                "The previous scheduled run was interrupted before finishing, leaving the "
+                "The previous scheduled run was interrupted. Session closure is uncertain. "
+                "Review active MEGA sessions directly. Monthly automation remains paused without replay."
+                if settings.HOSTED_MANUAL_STAGE
+                else "The previous scheduled run was interrupted before finishing, leaving the "
                 "session state uncertain. Automation was paused without automatic replay; "
                 "review active MEGA sessions and explicitly re-enable scheduling."
             ),
@@ -1393,14 +1423,16 @@ def build_mega_link_display_entry(
         else:
             empty_history = "No manual test or scheduled run yet."
 
+    automation_labels = dict(MegaLink.AUTOMATION_CHOICES)
+    if settings.HOSTED_MANUAL_STAGE:
+        automation_labels[MegaLink.AUTOMATION_SCHEDULED] = "Paused"
+        automation_labels[MegaLink.AUTOMATION_IN_PROGRESS] = "Unresolved scheduled run"
     return MegaLinkDisplayEntry(
         link=link,
         verification_state_label=dict(MegaLink.VERIFICATION_CHOICES).get(
             link.verification_state, "Unknown"
         ),
-        automation_state_label=dict(MegaLink.AUTOMATION_CHOICES).get(
-            link.automation_state, "Unknown"
-        ),
+        automation_state_label=automation_labels.get(link.automation_state, "Unknown"),
         verification_badge=verif.badge,
         manual_retry_proof=retry_proof_for(link, latest_manual_test),
         verification_retry_proof=retry_proof_for(link, latest_attempt),
@@ -1482,6 +1514,20 @@ def build_link_entries(
     ]
 
 
+def manual_backup_summary() -> dict[str, int] | None:
+    if not settings.HOSTED_MANUAL_STAGE:
+        return None
+    # Include retained payloads even after their export window has elapsed.
+    # PostgreSQL length(bytea) counts bytes without fetching ciphertext into Django.
+    pending = Q(status__in=("pending", "retry", "running"), payload__isnull=False)
+    return BackupRequest.objects.aggregate(
+        pending=Count("pk", filter=pending),
+        overdue=Count("pk", filter=pending & expired(timezone.now())),
+        payload_bytes=Sum(Length("payload"), filter=pending, default=0),
+        failed=Count("pk", filter=Q(status="failed")),
+    )
+
+
 def build_dashboard_context(
     request: HttpRequest,
     *,
@@ -1501,6 +1547,11 @@ def build_dashboard_context(
     mega_link_entries = build_link_entries(link_rows, now_utc=now)
     mega_status_key = request.GET.get("mega", "")
     message = MEGA_STATUS_MESSAGES.get(mega_status_key)
+    if settings.HOSTED_MANUAL_STAGE and mega_status_key in (
+        "schedule_enabled",
+        "schedule_saved",
+    ):
+        message = None
     if getattr(settings, "HOSTED_WAKES", False):
         message = _HOSTED_QUEUE_MESSAGES.get(mega_status_key, message)
     if mega_status_key in _HOSTED_QUEUE_MESSAGES:
@@ -1514,6 +1565,7 @@ def build_dashboard_context(
         if not any(row and row.status == Execution.STATUS_QUEUED for row in pending):
             message = None
     return {
+        "manual_backups": manual_backup_summary(),
         "password_changed": request.GET.get("password_changed") == "1",
         "mega_status_message": message,
         "automation_error": automation_error,

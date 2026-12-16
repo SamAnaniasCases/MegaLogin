@@ -26,6 +26,8 @@ def _accept(environ: dict[str, Any]) -> int:
     ):
         return 403
     hop = Hop.DUE if environ.get("PATH_INFO") == Hop.DUE.path else Hop.QUEUED
+    if settings.HOSTED_MANUAL_STAGE and hop is Hop.DUE:
+        return 403
     event = verify_wake(environ, hop)
     if not event:
         return 403

@@ -56,6 +56,99 @@ def run_isolated(env, script):
     assert not result.stderr, "Unexpected diagnostic in hosted logs"
 
 
+@pytest.mark.parametrize("role", ["web", "worker", "migration"])
+def test_hosted_stage_is_explicit_and_role_bound(hosted, role):
+    if role != "web":
+        hosted["DJANGO_SETTINGS_MODULE"] += "_" + role
+        hosted["POSTGRES_USER"] = "phase4_" + role
+        for name in (
+            "CREDENTIAL_PUBLIC_KEY",
+            "CREDENTIAL_KEY_VERSION",
+            "WAKE_WORKER_URL",
+            "WAKE_EXPORT_WEB_KEY",
+        ):
+            del hosted[name]
+    if role == "worker":
+        hosted["WAKE_EXPORT_WORKER_KEY"] = secrets.token_hex(32)
+        hosted["WAKE_DUE_KEY"] = secrets.token_hex(32)
+        hosted["CREDENTIAL_PRIVATE_KEY"] = encoded(PrivateKey.generate())
+    elif role == "migration":
+        for name in ("BACKUP_PUBLIC_KEY", "WAKE_QUEUED_KEY", "WAKE_EXPORT_URL"):
+            del hosted[name]
+    run_isolated(
+        hosted,
+        """
+import os, runpy
+from django.core.exceptions import ImproperlyConfigured
+module = os.environ["DJANGO_SETTINGS_MODULE"]
+full = runpy.run_module(module)
+for value in ("", "MANUAL", " manual", "manual ", "manual\\n", "full", "manual"):
+    os.environ["HOSTED_STAGE"] = value
+    try:
+        runpy.run_module(module)
+    except ImproperlyConfigured:
+        pass
+    else:
+        raise AssertionError("Invalid stage or mixed settings accepted")
+assert full["HOSTED_MANUAL_STAGE"] is False
+""",
+    )
+
+
+@pytest.mark.parametrize("role", ["web", "worker"])
+def test_manual_stage_requires_isolated_queued_wakes(hosted, role):
+    hosted["HOSTED_STAGE"] = "manual"
+    del hosted["WAKE_EXPORT_URL"], hosted["WAKE_EXPORT_WEB_KEY"]
+    if role == "worker":
+        hosted["DJANGO_SETTINGS_MODULE"] += "_worker"
+        hosted["POSTGRES_USER"] = "phase4_worker"
+        del hosted["CREDENTIAL_PUBLIC_KEY"], hosted["CREDENTIAL_KEY_VERSION"]
+        del hosted["WAKE_WORKER_URL"]
+        hosted["CREDENTIAL_PRIVATE_KEY"] = encoded(PrivateKey.generate())
+    run_isolated(
+        hosted,
+        """
+import django, os, runpy, secrets
+from django.core.exceptions import ImproperlyConfigured
+from unittest.mock import patch
+module = os.environ["DJANGO_SETTINGS_MODULE"]
+web = module.endswith(".hosted")
+cases = [
+    ("HOSTED_STAGE", None), ("HOSTED_STAGE", "Manual"), ("HOSTED_STAGE", ""),
+    ("WAKE_QUEUED_KEY", None), ("WAKE_QUEUED_KEY", ""),
+    ("WAKE_QUEUED_KEY", os.environ["POSTGRES_PASSWORD"]),
+    ("POSTGRES_USER", "phase4_worker" if web else "phase4_web"),
+    ("POSTGRES_SSLMODE", "require"), ("MEGA_SCHEDULING_ENABLED", "true"),
+    ("MEGA_LIVE_ENABLED", "true"), ("NOTICE_MODE", "live"),
+    ("BACKUP_PUBLIC_KEY", None), ("BACKUP_PRIVATE_KEY", ""),
+    ("CREDENTIAL_PUBLIC_KEY" if web else "CREDENTIAL_PRIVATE_KEY", None),
+    ("WAKE_WORKER_URL", None if web else "http://worker.railway.internal:8000"),
+    ("WAKE_WORKER_URL", "https://public.invalid"),
+]
+for name in ("WAKE_DUE_KEY", "WAKE_EXPORT_WORKER_KEY", "WAKE_EXPORT_WEB_KEY"):
+    cases.extend([(name, ""), (name, secrets.token_hex(32))])
+cases.extend([("WAKE_EXPORT_URL", ""),
+    ("WAKE_EXPORT_URL", "https://br-local-exporter.compute.cell.ap-southeast-1.aws.neon.tech")])
+for name, value in cases:
+    with patch.dict(os.environ):
+        if value is None:
+            del os.environ[name]
+        else:
+            os.environ[name] = value
+        try:
+            runpy.run_module(module)
+        except ImproperlyConfigured:
+            pass
+        else:
+            raise AssertionError(name)
+django.setup()
+from django.conf import settings
+assert settings.HOSTED_MANUAL_STAGE is True and settings.HOSTED_WAKES is True
+assert settings.DATABASES["default"]["OPTIONS"]["sslmode"] == "verify-full"
+""",
+    )
+
+
 def test_hosted_rejects_unsafe_configuration(hosted):
     run_isolated(
         hosted,
@@ -91,6 +184,8 @@ for name, value in [
     ("DJANGO_CSRF_TRUSTED_ORIGIN", "http://site.example.invalid"),
     ("DJANGO_CSRF_TRUSTED_ORIGIN", "https://other.example.invalid"),
     ("TRUSTED_PROXY_CIDR", "0.0.0.0/0"), ("TRUSTED_PROXY_CIDR", ""),
+    ("TRUSTED_PROXY_CIDR", "::/0"), ("TRUSTED_PROXY_CIDR", "100.64.0.0/33"),
+    ("TRUSTED_PROXY_CIDR", "100.64.0.1/10"), ("TRUSTED_PROXY_CIDR", "not-a-network"),
 ]:
     os.environ[name] = value
     try:
@@ -136,6 +231,64 @@ for invalid in [
 assert client.get("/probe-canary", **headers).status_code == 404
 logging.getLogger("django.request").error("probe-canary")
 logging.getLogger("psycopg").error("probe-canary")
+""",
+    )
+
+
+def test_ingress_matches_both_hosts_case_insensitively(hosted):
+    run_isolated(
+        hosted,
+        """
+import django
+django.setup()
+from django.test import Client
+client = Client(HTTP_HOST="Site.Example.INVALID", HTTP_X_FORWARDED_PROTO="https")
+path = "/static/vendor/bootstrap/bootstrap.min.css"
+assert client.get(path, HTTP_X_FORWARDED_HOST="site.example.invalid").status_code == 200
+assert client.get(path, HTTP_X_FORWARDED_HOST="SITE.example.Invalid").status_code == 200
+""",
+    )
+
+
+def test_ingress_requires_configured_socket_peer_even_with_client_headers(hosted):
+    hosted["TRUSTED_PROXY_CIDR"] = "100.64.0.0/10"
+    run_isolated(
+        hosted,
+        """
+import django
+django.setup()
+from django.test import Client
+client = Client(HTTP_HOST="site.example.invalid", HTTP_X_FORWARDED_PROTO="https",
+                HTTP_X_FORWARDED_FOR="100.64.0.1", HTTP_X_REAL_IP="100.64.0.1")
+path = "/static/vendor/bootstrap/bootstrap.min.css"
+assert client.get(path, REMOTE_ADDR="100.127.255.254").status_code == 200
+for peer in ("100.63.255.255", "100.128.0.0", "10.0.0.1", "bad-peer", ""):
+    assert client.get(path, REMOTE_ADDR=peer).status_code == 400
+""",
+    )
+
+
+def test_ingress_rejects_missing_conflicting_or_ambiguous_headers(hosted):
+    run_isolated(
+        hosted,
+        """
+import django
+django.setup()
+from django.test import Client
+client = Client(HTTP_HOST="site.example.invalid")
+path = "/static/vendor/bootstrap/bootstrap.min.css"
+assert client.get(path).status_code == 400
+for invalid in [
+    dict(HTTP_HOST=""), dict(HTTP_HOST="site.example.invalid,site.example.invalid"),
+    dict(HTTP_X_FORWARDED_HOST=""), dict(HTTP_X_FORWARDED_HOST="Site.example.invalid.evil"),
+    dict(HTTP_X_FORWARDED_HOST="Site.example.invalid:443"),
+    dict(HTTP_X_FORWARDED_PROTO="http"), dict(HTTP_X_FORWARDED_PROTO="https, https"),
+    dict(HTTP_X_FORWARDED_PORT=""), dict(HTTP_X_FORWARDED_PORT="443,80"),
+    dict(HTTP_FORWARDED="proto=https"), dict(HTTP_X_FORWARDED_SSL="on"),
+    dict(HTTP_X_FORWARDED_PROTOCOL="https"),
+]:
+    headers = dict(HTTP_X_FORWARDED_PROTO="https") | invalid
+    assert client.get(path, **headers).status_code == 400
 """,
     )
 

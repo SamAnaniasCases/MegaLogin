@@ -186,6 +186,14 @@ def test_only_signed_due_can_forward(worker):
     )
 
 
+def test_dispatcher_rejects_hosted_stage(worker, monkeypatch):
+    calls, _ = worker
+    for stage in ("manual", "", "full"):
+        monkeypatch.setenv("HOSTED_STAGE", stage)
+        assert invoke(request(secrets.token_hex(16))) == 403
+    assert not calls
+
+
 def test_cold_wake_and_lost_ack(worker):
     calls, responses = worker
     event = secrets.token_hex(16)

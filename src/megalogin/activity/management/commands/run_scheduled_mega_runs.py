@@ -15,6 +15,10 @@ from megalogin.activity.notice_delivery import (
     deliver_due_notices,
     require_notice_worker,
 )
+from megalogin.activity.services import (
+    ScheduleEnablementBlockedError,
+    require_monthly_automation,
+)
 from megalogin.activity.worker_service import process_scheduled_mega_runs
 from megalogin.mega.crypto import CredentialEncryptionConfigError
 from megalogin.mega.provider import (
@@ -71,6 +75,11 @@ class Command(BaseCommand):
                 "Live MEGA access and live scheduling are disabled; MEGA_MODE must be "
                 "'simulated' and MEGA_LIVE_ENABLED and MEGA_SCHEDULING_ENABLED must be false."
             )
+
+        try:
+            require_monthly_automation()
+        except ScheduleEnablementBlockedError as exc:
+            raise CommandError(str(exc)) from exc
 
         raw_link_id: str | None = options["link_id"]
         parsed_link_id: uuid.UUID | None = None

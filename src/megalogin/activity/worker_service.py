@@ -23,7 +23,10 @@ from megalogin.activity.calendar import (
 )
 from megalogin.activity.models import Execution, Schedule
 from megalogin.activity.notices import enqueue_scheduled_notice
-from megalogin.activity.services import suspend_schedule_for_locked_link
+from megalogin.activity.services import (
+    require_monthly_automation,
+    suspend_schedule_for_locked_link,
+)
 from megalogin.mega.crypto import validate_private_key_config
 from megalogin.mega.models import MegaCredential, MegaLink, MegaVerificationAttempt
 from megalogin.mega.provider import (
@@ -250,6 +253,9 @@ def reconcile_stale_executions(
         status=Execution.STATUS_RUNNING,
         claimed_at__lte=cutoff,
     )
+    # Queued owner work shares this reconciler with the monthly worker.
+    if settings.HOSTED_MANUAL_STAGE:
+        candidate_qs = candidate_qs.filter(kind=Execution.KIND_MANUAL_TEST)
     if link_id is not None:
         candidate_qs = candidate_qs.filter(link_id=link_id)
 
@@ -277,13 +283,8 @@ def reconcile_stale_executions(
             )
 
             execution = (
-                Execution.objects.select_for_update(skip_locked=True)
-                .filter(
-                    pk=cand_exec_id,
-                    link=link,
-                    status=Execution.STATUS_RUNNING,
-                    claimed_at__lte=cutoff,
-                )
+                candidate_qs.select_for_update(skip_locked=True)
+                .filter(pk=cand_exec_id, link=link)
                 .first()
             )
             if execution is None:
@@ -372,6 +373,7 @@ def reconcile_overdue_schedules(
     link_id: uuid.UUID | None = None,
 ) -> int:
     """Record missed executions for elapsed scheduled local days and advance to next month."""
+    require_monthly_automation()
     effective_now = _resolve_now_utc(now_utc)
     candidate_qs = Schedule.objects.filter(
         calendar__isnull=legacy,
@@ -486,6 +488,7 @@ def _claim_next_due_schedule(
     batch: batches.MonthlyBatch | None = None,
     before_claim: Callable[[], None] | None = None,
 ) -> _ClaimedScheduledRun | None:
+    require_monthly_automation()
     fixed = effective_now
     effective_now = _resolve_now_utc(fixed)
     skipped_schedule_ids: set[uuid.UUID] = set()
@@ -939,6 +942,7 @@ def process_scheduled_mega_runs(
     before_claim: Callable[[], None] | None = None,
 ) -> ScheduledWorkerSummary:
     """Reconcile stale/missed schedules and execute due simulated monthly runs."""
+    require_monthly_automation()
     _ensure_simulated_scheduling_worker_only()
     validate_private_key_config(private_key_b64)
     _validate_max_age_seconds(reconcile_stale_seconds, name="reconcile_stale_seconds")

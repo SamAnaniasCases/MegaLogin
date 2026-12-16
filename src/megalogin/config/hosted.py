@@ -8,12 +8,18 @@ from django.core.exceptions import ImproperlyConfigured
 from django.http import HttpRequest, HttpResponse, HttpResponseBadRequest
 
 from .ci_deploy import *  # noqa: F403
-from .runtime import configure_hosted_runtime, hosted_database, hosted_host, hosted_port
+from .runtime import (
+    configure_hosted_runtime,
+    hosted_configuration,
+    hosted_host,
+    hosted_port,
+)
 from .settings import MIDDLEWARE as BASE_MIDDLEWARE
 
 PROCESS_ROLE = "web"
 PORT = hosted_port("PORT", minimum=1024)
-DATABASES = {"default": hosted_database(PROCESS_ROLE)}
+HOSTED_MANUAL_STAGE, _database = hosted_configuration(PROCESS_ROLE)
+DATABASES = {"default": _database}
 ALLOWED_HOSTS = [hosted_host("DJANGO_ALLOWED_HOST")]
 CSRF_TRUSTED_ORIGINS = ["https://" + ALLOWED_HOSTS[0]]
 if os.getenv("DJANGO_CSRF_TRUSTED_ORIGIN") != CSRF_TRUSTED_ORIGINS[0]:
@@ -52,7 +58,8 @@ def trusted_ingress(
         if (
             peer not in TRUSTED_PROXY
             or meta.get("HTTP_HOST", "").lower() != ALLOWED_HOSTS[0]
-            or meta.get("HTTP_X_FORWARDED_HOST", ALLOWED_HOSTS[0]) != ALLOWED_HOSTS[0]
+            or meta.get("HTTP_X_FORWARDED_HOST", ALLOWED_HOSTS[0]).lower()
+            != ALLOWED_HOSTS[0]
             or meta.get("HTTP_X_FORWARDED_PORT", "443") != "443"
             or meta.get("HTTP_X_FORWARDED_PROTO") != "https"
             or any(

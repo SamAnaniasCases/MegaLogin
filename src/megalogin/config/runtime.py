@@ -97,7 +97,12 @@ def hosted_host(name: str) -> str:
     return host
 
 
-def _validate_hosted_environment(role: str) -> None:
+def _validate_hosted_environment(role: str) -> bool:
+    """Return the manual-stage flag only for a valid combination of settings."""
+    stage = os.getenv("HOSTED_STAGE")
+    if stage is not None and (stage != "manual" or role not in {"web", "worker"}):
+        raise ImproperlyConfigured("Invalid hosted stage.")
+    manual = stage == "manual"
     allowed = {
         "DJANGO_SECRET_KEY",
         "POSTGRES_HOST",
@@ -118,16 +123,18 @@ def _validate_hosted_environment(role: str) -> None:
     elif role != "migration":
         raise ImproperlyConfigured("Invalid hosted role.")
     if role in {"web", "worker"}:
-        try:
-            export_host()
-        except ValueError as exc:
-            raise ImproperlyConfigured("Invalid exporter destination.") from exc
-        required = ["WAKE_QUEUED_KEY", f"WAKE_EXPORT_{role.upper()}_KEY"]
-        allowed.update([*required, "WAKE_EXPORT_URL"])
-        if role == "worker":
-            allowed.add("WAKE_DUE_KEY")
-            required.append("WAKE_DUE_KEY")
-        else:
+        required = ["WAKE_QUEUED_KEY"]
+        if not manual:
+            try:
+                export_host()
+            except ValueError as exc:
+                raise ImproperlyConfigured("Invalid exporter destination.") from exc
+            allowed.add("WAKE_EXPORT_URL")
+            required.append(f"WAKE_EXPORT_{role.upper()}_KEY")
+            if role == "worker":
+                required.append("WAKE_DUE_KEY")
+        allowed.update(required)
+        if role == "web":
             allowed.add("WAKE_WORKER_URL")
             if os.getenv("WAKE_WORKER_URL") != "http://worker.railway.internal:8000":
                 raise ImproperlyConfigured("Invalid private worker destination.")
@@ -168,10 +175,15 @@ def _validate_hosted_environment(role: str) -> None:
     ):
         raise ImproperlyConfigured("Require isolated simulated settings.")
     validate_keys(role)
+    return manual
 
 
 def hosted_database(role: str) -> dict[str, Any]:
-    _validate_hosted_environment(role)
+    return hosted_configuration(role)[1]
+
+
+def hosted_configuration(role: str) -> tuple[bool, dict[str, Any]]:
+    manual = _validate_hosted_environment(role)
     host = hosted_host("POSTGRES_HOST")
     name = os.getenv("POSTGRES_DB", "")
     user = os.getenv("POSTGRES_USER")
@@ -186,7 +198,7 @@ def hosted_database(role: str) -> dict[str, Any]:
         or not roots.is_file()
     ):
         raise ImproperlyConfigured("Require a direct, verified, role-bound database.")
-    return {
+    return manual, {
         "ENGINE": "django.db.backends.postgresql",
         "HOST": host,
         "PORT": hosted_port("POSTGRES_PORT"),

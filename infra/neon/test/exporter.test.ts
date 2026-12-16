@@ -8,6 +8,13 @@ import { pathToFileURL } from "node:url";
 import { build } from "esbuild";
 import { exporter, database } from "../exporter/index.ts";
 import config from "../exporter/neon.ts";
+import {
+  acceptedConnections,
+  acceptedMetadata,
+  metadata,
+  rejectedConnections,
+  rejectedMetadata,
+} from "./metadata.ts";
 
 const key = () => randomBytes(32).toString("hex");
 const env = {
@@ -40,6 +47,63 @@ function sweep(minute = 15) {
     }),
   });
 }
+
+for (const fields of acceptedMetadata) {
+  test(`exporter drains once with metadata [${Object.keys(fields)}]`, async () => {
+    let calls = 0;
+    const settings = { ...env, ...fields };
+    const response = await exporter(settings, async () => ++calls).fetch(sweep());
+    assert.equal(response.status, 202);
+    assert.equal(calls, 1);
+    for (const role of ["backup", "cleanup"] as const) {
+      const params = database(settings, role);
+      assert.equal(params.host, env.EXPORT_HOST);
+      assert.equal(params.user, `phase4_${role}`);
+    }
+  });
+}
+
+test("pinned host URLs leave both restricted direct database clients unchanged", async () => {
+  for (const fields of acceptedConnections) {
+    const settings = { ...env, ...metadata, ...fields };
+    let calls = 0;
+    const response = await exporter(settings, async () => ++calls).fetch(sweep());
+    assert.equal(response.status, 202);
+    assert.equal(calls, 1);
+    for (const role of ["backup", "cleanup"] as const) {
+      const params = database(settings, role);
+      assert.equal(params.host, env.EXPORT_HOST);
+      assert.equal(params.port, 5432);
+      assert.equal(params.database, env.EXPORT_DATABASE);
+      assert.equal(params.user, `phase4_${role}`);
+      assert.ok(
+        params.password === (role === "backup" ? env.EXPORT_PASSWORD : env.CLEANUP_PASSWORD),
+      );
+      assert.ok(params.ssl.rejectUnauthorized);
+      assert.ok(!("connectionString" in params));
+    }
+  }
+});
+
+test("exporter rejects malformed metadata and unexpected authority before draining", async () => {
+  let calls = 0;
+  for (const fields of [
+    ...rejectedMetadata,
+    ...rejectedConnections,
+    { EXPORT_HOST: "ep-local-.a1.ap-southeast-1.aws.neon.tech" },
+    { EXPORT_HOST: "ep-local.-a1.ap-southeast-1.aws.neon.tech" },
+    { APP_DB_ENDPOINT_SHA256: key() },
+    { ...metadata, WAKE_SCHEDULER_KEY: key() },
+    { ...metadata, WAKE_DUE_KEY: key() },
+  ]) {
+    const handler = exporter({ ...env, ...fields }, async () => ++calls);
+    const response = await handler.fetch(sweep());
+    assert.equal(response.status, 503);
+    assert.equal(await response.text(), "");
+    assert.equal(calls, 0);
+  }
+});
+
 test("only a validated independent sweep or signed empty hint may drain", async () => {
   let calls = 0;
   const run = (req: Request, settings: NodeJS.ProcessEnv = env) =>

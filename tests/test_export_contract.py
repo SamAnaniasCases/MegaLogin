@@ -10,8 +10,9 @@ from pathlib import Path
 from types import SimpleNamespace
 from uuid import uuid4
 
+import psycopg
 import pytest
-from django.db import connection, transaction
+from django.db import IntegrityError, connection, transaction
 from django.utils import timezone
 from nacl.exceptions import CryptoError
 from nacl.public import PrivateKey, SealedBox
@@ -77,41 +78,21 @@ def store():
 
 
 @pytest.fixture
-def drain(backup_key, store, monkeypatch):
-    env = {
-        "EXPORT_HOST": "ep-local.a1.ap-southeast-1.aws.neon.tech",
-        "EXPORT_DATABASE": "megalogin",
-        "EXPORT_BUCKET": "synthetic-bucket",
-        "SWEEP_TRIGGER_ID": "trigger-" + str(uuid4()),
-        **{
-            key: secrets.token_hex(32)
-            for key in (
-                "EXPORT_ACCESS_ID",
-                "EXPORT_ACCESS_SECRET",
-                "EXPORT_PASSWORD",
-                "CLEANUP_PASSWORD",
-                "WAKE_EXPORT_WEB_KEY",
-                "WAKE_EXPORT_WORKER_KEY",
-            )
-        },
-    }
-    for key in ("WAKE_EXPORT_WEB_KEY", "WAKE_EXPORT_WORKER_KEY"):
-        monkeypatch.setenv(key, env[key])
+def export_roles():
     db = connection.settings_dict
     assert (
         db["HOST"] == "127.0.0.1"
         and str(db["PORT"]) == "55432"
         and db["NAME"].startswith("test_")
     )
-    roles = ["phase4_backup", "phase4_cleanup", "phase4_worker", "phase4_web"]
+    passwords = {
+        "phase4_backup": secrets.token_hex(32),
+        "phase4_cleanup": secrets.token_hex(32),
+    }
+    roles = [*passwords, "phase4_worker", "phase4_web"]
     with transaction.atomic(), connection.cursor() as cur:
         for role in roles:
-            password = env.get(
-                {
-                    "phase4_backup": "EXPORT_PASSWORD",
-                    "phase4_cleanup": "CLEANUP_PASSWORD",
-                }.get(role)
-            )
+            password = passwords.get(role)
             cur.execute(
                 sql.SQL("CREATE ROLE {} {}").format(
                     sql.Identifier(role),
@@ -122,50 +103,151 @@ def drain(backup_key, store, monkeypatch):
             )
         cur.execute(Path("infra/validation/grants.sql").read_text())
     try:
-        with store.serve() as port:
-
-            def invoke(headers=None, *, expected=202, slow=False):
-                headers = headers or wake.signed_headers(
-                    wake.Hop.EXPORT_WEB, uuid4().hex
-                )
-                result = subprocess.run(
-                    ["node", "--input-type=module", "-e", NODE],
-                    cwd="infra/neon",
-                    capture_output=True,
-                    text=True,
-                    timeout=30,
-                    env={
-                        k: os.environ[k]
-                        for k in ("PATH", "SYSTEMROOT")
-                        if k in os.environ
-                    },
-                    input=json.dumps(
-                        dict(
-                            env=env,
-                            db=db["NAME"],
-                            port=port,
-                            slow=slow,
-                            headers={"Content-Length": "0", **headers},
-                        )
-                    ),
-                )
-                if result.returncode or result.stderr:
-                    pytest.fail("Node export contract failed")
-                status, count = json.loads(result.stdout)
-                assert status == expected
-                with connection.cursor() as cur:
-                    cur.execute(
-                        "SELECT count(*) FROM pg_stat_activity WHERE usename IN ('phase4_backup','phase4_cleanup')"
-                    )
-                    assert cur.fetchone() == (0,)
-                return count
-
-            yield invoke
+        yield passwords
     finally:
         with transaction.atomic(), connection.cursor() as cur:
             for role in roles:
                 cur.execute(sql.SQL("DROP OWNED BY {}").format(sql.Identifier(role)))
                 cur.execute(sql.SQL("DROP ROLE {}").format(sql.Identifier(role)))
+
+
+@pytest.fixture
+def drain(backup_key, store, monkeypatch, export_roles):
+    env = {
+        "EXPORT_HOST": "ep-local.a1.ap-southeast-1.aws.neon.tech",
+        "EXPORT_DATABASE": "megalogin",
+        "EXPORT_BUCKET": "synthetic-bucket",
+        "SWEEP_TRIGGER_ID": "trigger-" + str(uuid4()),
+        "EXPORT_PASSWORD": export_roles["phase4_backup"],
+        "CLEANUP_PASSWORD": export_roles["phase4_cleanup"],
+        **{
+            key: secrets.token_hex(32)
+            for key in (
+                "EXPORT_ACCESS_ID",
+                "EXPORT_ACCESS_SECRET",
+                "WAKE_EXPORT_WEB_KEY",
+                "WAKE_EXPORT_WORKER_KEY",
+            )
+        },
+    }
+    for key in ("WAKE_EXPORT_WEB_KEY", "WAKE_EXPORT_WORKER_KEY"):
+        monkeypatch.setenv(key, env[key])
+    db = connection.settings_dict
+    with store.serve() as port:
+
+        def invoke(headers=None, *, expected=202, slow=False):
+            headers = headers or wake.signed_headers(wake.Hop.EXPORT_WEB, uuid4().hex)
+            result = subprocess.run(
+                ["node", "--input-type=module", "-e", NODE],
+                cwd="infra/neon",
+                capture_output=True,
+                text=True,
+                timeout=30,
+                env={
+                    k: os.environ[k] for k in ("PATH", "SYSTEMROOT") if k in os.environ
+                },
+                input=json.dumps(
+                    dict(
+                        env=env,
+                        db=db["NAME"],
+                        port=port,
+                        slow=slow,
+                        headers={"Content-Length": "0", **headers},
+                    )
+                ),
+            )
+            if result.returncode or result.stderr:
+                pytest.fail("Node export contract failed")
+            status, count = json.loads(result.stdout)
+            assert status == expected
+            with connection.cursor() as cur:
+                cur.execute(
+                    "SELECT count(*) FROM pg_stat_activity WHERE usename IN ('phase4_backup','phase4_cleanup')"
+                )
+                assert cur.fetchone() == (0,)
+            return count
+
+        yield invoke
+
+
+@pytest.fixture
+def cleanup(export_roles):
+    db = connection.settings_dict
+    with psycopg.connect(
+        host=db["HOST"],
+        port=db["PORT"],
+        dbname=db["NAME"],
+        user="phase4_cleanup",
+        password=export_roles["phase4_cleanup"],
+        autocommit=True,
+    ) as client:
+        assert client.info.server_version // 10000 == 17
+        assert client.execute("SELECT current_user, session_user").fetchone() == (
+            "phase4_cleanup",
+            "phase4_cleanup",
+        )
+        yield client
+
+
+@pytest.mark.parametrize("retired", ["deleting", "expired"])
+def test_retirement_applies_even_to_table_owner(retired):
+    now = timezone.now()
+    row = BackupRequest.objects.create(
+        category="manual",
+        source="old",
+        requested_at=now,
+        verified_at=now,
+        status=retired,
+    )
+    with pytest.raises(IntegrityError):
+        BackupRequest.objects.filter(pk=row.pk).update(status="verified")
+
+
+@pytest.mark.parametrize("retired", ["deleting", "expired"])
+def test_cleanup_cannot_reactivate_retired_backup(cleanup, retired):
+    now = timezone.now()
+    row = BackupRequest.objects.create(
+        category="manual",
+        source="old",
+        requested_at=now - timedelta(days=61),
+        verified_at=now - timedelta(days=60),
+        status="verified",
+    )
+    change = "UPDATE activity_backuprequest SET status=%s WHERE id=%s"
+    assert cleanup.execute(change, ("deleting", row.pk)).rowcount == 1
+    if retired == "expired":
+        assert cleanup.execute(change, ("expired", row.pk)).rowcount == 1
+    for target in ["verified", "pending", "running", "retry", "failed", "deleting"]:
+        if target != retired:
+            with pytest.raises(psycopg.errors.CheckViolation):
+                cleanup.execute(change, (target, row.pk))
+    row.refresh_from_db()
+    assert row.status == retired and row.verified_at == now - timedelta(days=60)
+
+
+def test_cleanup_can_retire_but_cannot_run_or_verify_exports(cleanup):
+    row = BackupRequest.objects.create(
+        category="automatic",
+        source="stale",
+        requested_at=timezone.now() - timedelta(days=60),
+        payload=b"sealed",
+    )
+    with pytest.raises(psycopg.errors.InsufficientPrivilege):
+        cleanup.execute("UPDATE activity_backuprequest SET verified_at=now()")
+    with pytest.raises(psycopg.errors.InsufficientPrivilege):
+        cleanup.execute("SELECT payload FROM activity_backuprequest")
+    for target in ["running", "retry", "failed", "expired"]:
+        with pytest.raises(psycopg.errors.CheckViolation):
+            cleanup.execute("UPDATE activity_backuprequest SET status=%s", (target,))
+    cleanup.execute("UPDATE activity_backuprequest SET status='deleting', payload=NULL")
+    cleanup.execute("UPDATE activity_backuprequest SET next_attempt_at=now()")
+    row.refresh_from_db()
+    assert row.status == "deleting" and row.payload is None and row.next_attempt_at
+    cleanup.execute(
+        "UPDATE activity_backuprequest SET status='expired', next_attempt_at=NULL"
+    )
+    row.refresh_from_db()
+    assert row.status == "expired" and row.verified_at is row.next_attempt_at is None
 
 
 @pytest.mark.parametrize("role", ["web", "worker"])

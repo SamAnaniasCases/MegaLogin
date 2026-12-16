@@ -67,13 +67,21 @@ def test_only_web_and_dispatcher_allow_public_ingress():
 
 def test_only_cardless_simulation_with_explicit_shutdown_and_cleanup():
     spec = inventory()
-    assert set(spec) == {"policy", "modes", "migration", "scheduler", "exporter"}
+    assert set(spec) == {
+        "policy",
+        "modes",
+        "manual",
+        "migration",
+        "scheduler",
+        "exporter",
+    }
     assert spec["policy"] == {
         "plan": "cardless-free",
         "paid_fallback": False,
         "auto_deploy": False,
         "build_secrets": [],
-        "attached_postgres": False,
+        "application_project_functions": False,
+        "function_host_project": "separate-empty-per-function",
         "teardown": [
             "disable-triggers-and-hints",
             "stop-claims",
@@ -90,6 +98,28 @@ def test_only_cardless_simulation_with_explicit_shutdown_and_cleanup():
         "MEGA_SCHEDULING_ENABLED": "false",
         "NOTICE_MODE": "simulated",
     }
+
+
+def test_manual_inventory_removes_export_and_monthly_authority():
+    manual = inventory()["manual"]
+    assert manual == {
+        "HOSTED_STAGE": "manual",
+        "services": ["web", "worker"],
+        "omit": [
+            "WAKE_EXPORT_URL",
+            "WAKE_EXPORT_WEB_KEY",
+            "WAKE_EXPORT_WORKER_KEY",
+            "WAKE_DUE_KEY",
+        ],
+    }
+    for role in manual["services"]:
+        names = set(services()[role]["env"]) - set(manual["omit"])
+        wake = {name for name in names if name.startswith("WAKE_")}
+        assert wake == (
+            {"WAKE_QUEUED_KEY", "WAKE_WORKER_URL"}
+            if role == "web"
+            else {"WAKE_QUEUED_KEY"}
+        )
 
 
 def test_runtime_placeholders_are_role_scoped_except_for_explicit_peer_pairs():
@@ -125,12 +155,15 @@ def test_runtime_placeholders_are_role_scoped_except_for_explicit_peer_pairs():
         | {"CREDENTIAL_PRIVATE_KEY", "BACKUP_PUBLIC_KEY", "WAKE_EXPORT_URL"},
         "dispatcher": {"PORT", "WAKE_WORKER_URL"},
         "scheduler": {
+            "APP_DB_ENDPOINT_SHA256",
+            "FUNCTION_DB_ENDPOINT_ID",
             "WAKE_DISPATCHER_URL",
             "MONTHLY_TRIGGER_ID",
             "RECONCILE_TRIGGER_ID",
             "MISSED_TRIGGER_ID",
         },
         "exporter": {
+            "FUNCTION_DB_ENDPOINT_ID",
             "EXPORT_HOST",
             "EXPORT_DATABASE",
             "EXPORT_PASSWORD",
@@ -160,7 +193,11 @@ def test_runtime_placeholders_are_role_scoped_except_for_explicit_peer_pairs():
                 "POSTGRES_SSLMODE",
             }:
                 continue
-            if name in {"DJANGO_SECRET_KEY", "POSTGRES_PASSWORD"}:
+            if name in {
+                "DJANGO_SECRET_KEY",
+                "POSTGRES_PASSWORD",
+                "FUNCTION_DB_ENDPOINT_ID",
+            }:
                 assert value == f"<{role}_{name}>"
             else:
                 assert value == f"<{name}>"

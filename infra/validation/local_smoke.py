@@ -42,7 +42,7 @@ get("/login/",400,**{"X-Forwarded-Proto":"https,http"})
 get("/probe-canary",404,Authorization="probe-canary")
 """
 
-WORKER_PROBE = """
+WORKER_READY = """
 import http.client, secrets, time
 from megalogin.runtime.wake import Hop, signed_headers
 
@@ -63,9 +63,48 @@ for _ in range(450):
         time.sleep(0.1)
 else:
     raise RuntimeError
+"""
+
+WORKER_PROBE = (
+    WORKER_READY
+    + """
 event = secrets.token_hex(16)
 for hop in (Hop.QUEUED, Hop.DUE, Hop.DUE):
     request("POST", hop.path, signed_headers(hop, event), 202, b"1")
+"""
+)
+
+MANUAL_PROBE = """
+from http.client import HTTPConnection
+from time import monotonic, sleep
+from uuid import uuid4
+from django.conf import settings
+from megalogin.accounts.models import Owner
+from megalogin.activity.backup_requests import request_manual
+from megalogin.activity.models import BackupRequest
+from megalogin.activity.services import request_manual_mega_test
+from megalogin.mega.models import MegaLink
+from megalogin.mega.services import request_mega_link_verification
+from megalogin.runtime import wake
+
+assert settings.HOSTED_MANUAL_STAGE
+exports = []
+wake.post_export = lambda role: exports.append(role)
+wake.HTTPConnection = lambda host, port, timeout: HTTPConnection("127.0.0.1", port, timeout=timeout)
+owner = Owner.objects.get()
+link = MegaLink.objects.get()
+for submit in (request_mega_link_verification, request_manual_mega_test):
+    result = submit(owner, link_id=link.pk)
+    deadline = monotonic() + 20
+    while result.status in ("queued", "running") and monotonic() < deadline:
+        sleep(0.1)
+        result.refresh_from_db()
+    assert result.overall_outcome == "successful"
+assert request_manual(uuid4()).status == "pending"
+pending = BackupRequest.objects.filter(status="pending", verified_at=None, payload__isnull=False)
+assert pending.filter(category="automatic").count() >= 2
+assert pending.filter(category="manual").count() == 1
+assert not exports
 """
 
 ROLE_PROBE = """
@@ -104,6 +143,27 @@ with connection.cursor() as cur:
             assert exc.__cause__.sqlstate == "42501"
         else:
             raise AssertionError("Unexpected role authority")
+"""
+
+CLEANUP_PROBE = """
+from django.db import connection, IntegrityError, transaction
+
+# Roll back the probe to keep both verified rows consistent with stored copies.
+with transaction.atomic(), connection.cursor() as cur:
+    cur.execute("SELECT session_user, current_user")
+    assert cur.fetchone() == ("phase4_cleanup", "phase4_cleanup")
+    cur.execute("UPDATE activity_backuprequest SET status='deleting' WHERE status='verified'")
+    assert cur.rowcount == 2
+    cur.execute("UPDATE activity_backuprequest SET status='expired' WHERE status='deleting'")
+    assert cur.rowcount == 2
+    try:
+        with transaction.atomic():
+            cur.execute("UPDATE activity_backuprequest SET status='verified' WHERE status='expired'")
+    except IntegrityError as exc:
+        assert exc.__cause__.sqlstate == "23514"
+    else:
+        raise AssertionError("Cleanup restored retired backups")
+    transaction.set_rollback(True)
 """
 
 TLS_FAILURE = """
@@ -198,7 +258,9 @@ def main(image):
                 data=statement,
             )
 
-        def run(role, *command, background=False, success=True, local=False):
+        def run(
+            role, *command, background=False, success=True, local=False, manual=False
+        ):
             extra = {
                 "web": [
                     "CREDENTIAL_PUBLIC_KEY",
@@ -236,6 +298,12 @@ def main(image):
                             "TRUSTED_PROXY_CIDR",
                         ]
                     )
+            if manual:
+                assert role in ("web", "worker") and not local
+                extra = [
+                    k for k in extra if not k.startswith(("WAKE_DUE_", "WAKE_EXPORT_"))
+                ]
+                extra.append("HOSTED_STAGE")
             args = ["--name", web, "-d"] if background else ["--rm", "-i"]
             for name in common + extra:
                 args.extend(["-e", name])
@@ -256,13 +324,14 @@ def main(image):
                 *command,
                 env=dict(
                     env,
+                    HOSTED_STAGE="manual",
                     POSTGRES_USER="phase4_" + role,
                     POSTGRES_PASSWORD=passwords[role],
                 ),
                 success=success,
             )
 
-        def manage(role, name, *args, success=True, local=False):
+        def manage(role, name, *args, success=True, local=False, manual=False):
             module = {
                 "web": "validation" if local else "hosted",
                 "worker": "hosted_worker",
@@ -277,6 +346,7 @@ def main(image):
                 *args,
                 success=success,
                 local=local,
+                manual=manual,
             )
 
         def no_sessions():
@@ -464,8 +534,49 @@ assert BackupRequest.objects.filter(status='pending').count()==2""",
                 assert "0" in manage("worker", name)
             assert "Verified 2" in manage("backup", "export_backups")
             manage("cleanup", "prune_backups")
+            manage("cleanup", "shell", "-c", CLEANUP_PROBE)
+            print("Cleanup status reversal denied")
             no_sessions()
             print("Worker, exporter and cleanup exited successfully")
+            print("Checking manual startup with a pending due receipt", flush=True)
+            sql("""INSERT INTO activity_workerwake(id, scope, event_id, generation, pending_at)
+                VALUES (gen_random_uuid(), 'due', replace(gen_random_uuid()::text, '-', ''), 1, now())""")
+            manage("web", "check", "--deploy", "--fail-level", "WARNING", manual=True)
+            manage("worker", "run_scheduled_mega_runs", manual=True, success=False)
+            run(
+                "worker",
+                "gunicorn",
+                "--config=python:megalogin.runtime.worker_hooks",
+                "megalogin.runtime.worker:application",
+                background=True,
+                manual=True,
+            )
+            try:
+                docker(
+                    "exec",
+                    web,
+                    "python",
+                    "-c",
+                    WORKER_READY + 'request("POST", "/v1/due", {}, 403, b"")',
+                )
+                manage("web", "shell", "-c", MANUAL_PROBE, manual=True)
+            finally:
+                docker("stop", "--time", "35", web)
+                docker("rm", web)
+            assert (
+                sql(
+                    "SELECT count(*) FROM activity_workerwake WHERE scope='due' AND completed_at IS NULL AND generation=1"
+                )
+                == "1"
+            )
+            assert (
+                sql("SELECT count(*) FROM activity_execution WHERE kind='scheduled'")
+                == "0"
+            )
+            no_sessions()
+            print(
+                "Manual verification, test and sealed pending backups passed. Due receipt untouched."
+            )
             env["POSTGRES_HOST"] = "localhost"
             manage("worker", "shell", "-c", TLS_FAILURE)
             print("Wrong hostname rejected")

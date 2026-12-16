@@ -1,0 +1,14 @@
+<section class="alert alert-warning mb-3" aria-labelledby="manual-stage-title">
+  <h2 id="manual-stage-title" class="h5">Monthly automation is paused</h2>
+  <p>Simulated verification and manual tests remain available. Encrypted backups are queued for export in the database. They are not independently verified storage copies.</p>
+  <p class="mb-2">
+    <strong>{{ manual_backups.pending }} pending encrypted backup{{ manual_backups.pending|pluralize }}</strong> · {{ manual_backups.payload_bytes }} bytes of encrypted data
+  </p>
+  {% if manual_backups.overdue %}
+    <p>{{ manual_backups.overdue }} pending snapshot{{ manual_backups.overdue|pluralize }} past the 60-day retention window still use{{ manual_backups.overdue|pluralize:"s," }} database space.</p>
+  {% endif %}
+  {% if manual_backups.failed %}
+    <p class="text-danger-emphasis" role="alert">{{ manual_backups.failed }} failed request{{ manual_backups.failed|pluralize }}. Check the backup setup before continuing.</p>
+  {% endif %}
+  <p class="small mb-0">Remaining database space is unknown. Check storage usage and limits in Neon. Stop making changes and requesting backups if you cannot confirm enough room for the next snapshots.</p>
+</section>

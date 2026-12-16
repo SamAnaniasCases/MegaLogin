@@ -1,5 +1,7 @@
-import { createHash, createHmac, randomBytes } from "node:crypto";
+import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
+import { isolatedHost } from "../endpoint.ts";
+import { isSandboxMetadata } from "../metadata.ts";
 import { scheduledAt, type Schedule } from "../trigger.ts";
 
 const runtime = {
@@ -13,6 +15,10 @@ const path = "/v1/due";
 const transient = new Set([408, 429, 500, 502, 503, 504]);
 const emptyHash = createHash("sha256").digest("hex");
 const allowed = new Set([
+  "APP_DB_ENDPOINT_SHA256",
+  "FUNCTION_DB_ENDPOINT_ID",
+  "DATABASE_URL",
+  "DATABASE_URL_UNPOOLED",
   "WAKE_SCHEDULER_KEY",
   "WAKE_DISPATCHER_URL",
   "MONTHLY_TRIGGER_ID",
@@ -118,13 +124,22 @@ export function scheduler(env: NodeJS.ProcessEnv, clock: Runtime = runtime) {
   return {
     async fetch(request: Request): Promise<Response> {
       const { WAKE_SCHEDULER_KEY: key, WAKE_DISPATCHER_URL: origin } = env;
+      const digest = env.APP_DB_ENDPOINT_SHA256;
       if (
+        !digest ||
+        !/^[a-f0-9]{64}$/.test(digest) ||
+        !isolatedHost(env, (id) =>
+          timingSafeEqual(createHash("sha256").update(id).digest(), Buffer.from(digest, "hex")),
+        ) ||
         !key ||
         !/^[a-f0-9]{64}$/.test(key) ||
         !origin ||
         !dispatcher.test(origin) ||
         Object.keys(env).some(
-          (name) => !allowed.has(name) && !(modes.has(name) && modes.get(name) === env[name]),
+          (name) =>
+            !allowed.has(name) &&
+            !(modes.has(name) && modes.get(name) === env[name]) &&
+            !isSandboxMetadata(name, env[name]),
         )
       ) {
         return new Response(null, { status: 503 });

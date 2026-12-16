@@ -77,6 +77,9 @@ def _running() -> bool:
 def drain_wakes(*, running: Callable[[], bool] = _running) -> None:
     deadline = monotonic() + DRAIN_SECONDS
     pending = WorkerWake.objects.filter(completed_at=None)
+    if settings.HOSTED_MANUAL_STAGE:
+        # Exclude due receipts from both the initial snapshot and the retry check.
+        pending = pending.filter(scope=WakeKind.QUEUED)
     try:
         require_notice_worker()
         while running() and monotonic() < deadline:

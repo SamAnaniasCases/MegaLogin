@@ -53,6 +53,7 @@ _REVISION_CONFLICT_MESSAGE = (
     "This schedule changed elsewhere. Review the updated preview and try again."
 )
 _ACTIVE_EXECUTION_CONSTRAINT = "activity_exec_one_active_per_link"
+_MANUAL_STAGE_MESSAGE = "Monthly automation is paused in the manual stage."
 
 
 class ScheduleError(MegaLinkError):
@@ -103,9 +104,19 @@ def _is_simulated_scheduling_mode() -> bool:
     )
 
 
-def _ensure_simulated_scheduling_only() -> None:
+def _ensure_simulated_only() -> None:
     if not _is_simulated_scheduling_mode():
         raise LiveMegaDisabledError(_LIVE_DISABLED_MESSAGE)
+
+
+def require_monthly_automation() -> None:
+    if settings.HOSTED_MANUAL_STAGE:
+        raise ScheduleEnablementBlockedError(_MANUAL_STAGE_MESSAGE)
+
+
+def _ensure_simulated_scheduling_only() -> None:
+    _ensure_simulated_only()
+    require_monthly_automation()
 
 
 def _resolve_now_utc(now_utc: datetime | None) -> datetime:
@@ -144,6 +155,8 @@ def _evaluate_link_enablement(
 ) -> tuple[bool, str, str]:
     if not _is_simulated_scheduling_mode():
         return False, "live_mega_disabled", _LIVE_DISABLED_MESSAGE
+    if settings.HOSTED_MANUAL_STAGE:
+        return False, "manual_stage", _MANUAL_STAGE_MESSAGE
     if link.eligibility_confirmed_at is None:
         return (
             False,
@@ -840,7 +853,7 @@ def request_manual_mega_test(
     retry_proof: str | None = None,
 ) -> Execution:
     """Queue a simulated manual sign-in/sign-out test for a verified, eligible link."""
-    _ensure_simulated_scheduling_only()
+    _ensure_simulated_only()
 
     with transaction.atomic():
         # Strict global lock ordering: MegaLink -> Schedule -> Execution -> MegaVerificationAttempt
@@ -867,6 +880,10 @@ def request_manual_mega_test(
             Execution.KIND_SCHEDULED in active_execution_kinds
             or link.automation_state == MegaLink.AUTOMATION_IN_PROGRESS
         ):
+            if settings.HOSTED_MANUAL_STAGE:
+                raise ManualTestAlreadyInProgressError(
+                    "A scheduled run is unresolved. Review it before starting a manual test."
+                )
             raise ManualTestAlreadyInProgressError(
                 "A scheduled MEGA run is currently in progress for this account. "
                 "Wait for it to finish before starting a manual test."
