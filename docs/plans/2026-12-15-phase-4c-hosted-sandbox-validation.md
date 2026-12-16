@@ -3,7 +3,7 @@
 - **Roadmap phase** [Phase 4C · Feasibility validation](../ROADMAP.md#phase-timeline)
 - **Status** In progress · local implementation, hosted execution awaits separate approval
 - **Created** 2026-12-15
-- **Last updated** 2026-12-15
+- **Last updated** 2026-12-16
 - **Completed** Pending measured acceptance
 
 **First target** By 22 December 2026 Manila time, prioritize a working synthetic website with monthly automation paused. This date is a target, subject to provider eligibility, security checks and separate deployment approval. No December 23 schedule is authorized.
@@ -18,7 +18,7 @@
 
 ## Scope and constraints
 
-- **Local work only.** Owner approved the Phase 4C branch and proceeding with the recommended local Neon metadata correction. No staging, commit, push, hosting, integration, external signal, hosted failure, deletion or Phase 6 implied.
+- **Local work only.** Owner approved the Phase 4C branch, four local packages, independent reviews and separate local milestone commits. Push, hosting, external delivery, provider actions, hosted fault tests and Phase 6 remain closed.
 - Enforce `MEGA_MODE=simulated`, `NOTICE_MODE=simulated`, `MEGA_LIVE_ENABLED=false` and `MEGA_SCHEDULING_ENABLED=false`. These switches do not stop synthetic work. No live credentials, file access, other owners, P-02, production data or provider identifiers in evidence. Never record credentials, raw URLs with secret paths, headers, session data or account identifiers.
 - No payment method, billing activation, subscription, auto-upgrade, overage or paid fallback. No fourth service, polling worker, alternative host, external timer for execution or public worker. Stop the affected path on conflict. Keep unrelated investigation available.
 - Preserve one owner and individually eligible links. Start paused. Owner confirms schedule migration. Shared 23rd at 01:00 Asia/Manila, sequential asynchronous outcomes, durable claims and direct advisory locks. Never replay expired or uncertain sign-ins. Manual and verification queues expire only if unstarted at 900 seconds from original submission. GET remains read-only.
@@ -29,10 +29,10 @@
 **Owner decisions in priority order.** Each decision is independent. A missing decision leaves that action closed.
 
 1. Branch approved and created from verified remote main. Preserve all drafts. No reset, stash, cleanup or force operation.
-2. Complete the local metadata correction. Keep owner credentials forbidden. If unavoidable, record **NO-GO** for the Functions path and seek architecture review. Do not bypass isolation even in a different project.
+2. Keep application owner credentials forbidden. Only the [isolated host exception](../phase-4c-provider-review.md#permission-checks-before-real-configuration) is approved locally. Require verified project identity and effective permissions before any Functions rollout.
 3. For the website, establish continuing Free eligibility, usable networking, counter visibility and an agreed stop threshold first. After the website, revisit alert thresholds, the 30-minute comparison, optional +8/+50 monthly experiment and monitoring coverage. Decide on the [channel shortlist](../phase-4c-provider-review.md#monitoring-and-owner-notices) separately. An additional trigger, delivery adapter, notice-only retry path or late-PUT mitigation needs its own approved design and tests.
 4. Only after paper gates, consider a narrow no-data isolation probe, followed by a separate full sandbox decision. Require explicit authorization for each provider account, OAuth/repository connection, project, credential, provisioned resource, deployment, registration, activation, external delivery, fault injection, exhaustion, removal and any live phase. No automated releases or manual CI runs.
-5. Proposed commit units after explicit approval are the M1–M5 evidence bundle, each approved local correction with its tests, then one sanitized evidence update per accepted M6–M10 milestone. No secret artifacts. Obtain separate authorization for commits, push, PR, CI dispatch and merge.
+5. Keep each reviewed local package and its tests in a separate commit. Future M6–M10 evidence, pushes, PRs, CI dispatch and merges require separate authorization. No secret artifacts.
 
 ## Files and responsibilities
 
@@ -40,7 +40,7 @@
 | --- | --- | --- |
 | This plan, [roadmap](../ROADMAP.md), [evidence](../VALIDATION.md) | Draft and maintain | Decision ledger, phase status and gate results |
 | [Provider review](../phase-4c-provider-review.md), [model](../phase-4c-resource-model.md), [inventory](2026-12-15-phase-4c-pytest-ids.txt) | Create | Dated sources, assumptions and preserved test IDs |
-| [Runbook](../../infra/validation/runbook.md), [environment](../../infra/validation/hosted-environment.md), [grants](../../infra/validation/grants.sql), [service inventories](../../infra/railway/) | Inspect only | Setup, isolation, effective configuration, rollback |
+| [Runbook](../../infra/validation/runbook.md), [environment](../../infra/validation/hosted-environment.md), [grants](../../infra/validation/grants.sql), [service inventories](../../infra/railway/) | Review and update | Setup, isolation, effective configuration, rollback |
 | [Functions](../../infra/neon/), [Django](../../src/megalogin/), [tests](../../tests/), [local harnesses](../../infra/validation/) | Local changes only within approved tasks | Existing entry points and contract checks |
 
 ## Review focus
@@ -78,7 +78,7 @@ Zero missing, 141 additions. Initial inventory included a terminal LF, removed t
 
 - [x] Compare provider sources with the deployment inventory, locked packages, direct sessions, isolated roles, ingress, retry semantics, Free restrictions and storage contract. Separate unknowns from verified limits.
 - [x] With valid local schedule envelopes, synthetic keys and injected stub transports, compare the two handlers with individual metadata and URL names added. Require zero network calls.
-- [ ] Resolve the actual metadata formats, Functions-only creation path, maximum enabled schedules, account-specific limits and effective isolation before a full sandbox. Reserve the minimal probe for separate consent.
+- [ ] Resolve the actual metadata formats, independent empty-host creation path, maximum enabled schedules, account-specific limits and effective isolation before a full sandbox. Reserve the minimal probe for separate consent.
 
 **Evidence · 15 December.** [Local preflight](../VALIDATION.md#phase-4c-preflight) reproduced the 503s. The [Neon guide](https://neon.com/docs/compute/functions/environment-variables) documents three non-secret names. The credential-injection contradiction remains unresolved.
 
@@ -90,15 +90,24 @@ Zero missing, 141 additions. Initial inventory included a terminal LF, removed t
 
 **Evidence · 15 December.** `npm --prefix infra/neon test` on the new cases before implementation initially had ten failures including Windows directory access. With esbuild access restored, 15 passed and nine failed as expected. Eight 503s reproduced the metadata defect, and the scheduler input check required the new validator. After implementation all 24 passed. Independent specification and quality review approved the six-file change without findings. The [shared validator](../../infra/neon/metadata.ts) permits only main, two bounded lowercase ID words and six digits after the branch prefix, and a Singapore cluster suffix. These are deliberately narrow fixture assumptions. No general provider format or hosted acceptance inferred.
 
-### Task M2b · Proposed paused profile (awaiting explicit runtime approval)
+### Task M2b · Paused profile approved for local implementation
 
-**Reason.** The [hosted role guard](../../src/megalogin/config/runtime.py) needs an exporter destination and distinct wake keys even before a database connection. Omitting the scheduling trigger does not close the [worker boot drain](../../src/megalogin/runtime/drain.py). The four mandatory simulation settings permit synthetic monthly work. This proposal stages two services from the approved architecture with no substitution for the exporter.
+On 16 December the owner authorized the following sequence on the existing branch. This supersedes earlier local approval holds below. The owner subsequently authorized one local commit per completed, reviewed package including the prior session. No push, PR, merge, hosted CI dispatch, provider action, external delivery, live access or scheduling activation is authorized.
 
-- [ ] First add failing cases to `tests/test_hosted_config.py`, `tests/test_worker_wake.py`, scheduling, owner view and backup tests. Cover malformed opt-in, partial configuration, signed due wakes, previously committed due receipts, direct scheduled commands and crafted enable requests. Preserve every full-profile test.
-- [ ] Require one explicit hosted web and worker setting, proposed `HOSTED_STAGE=manual`. Default to unchanged full checks when absent. Reject mixed settings, due/export authority, missing queued keys, incorrect role credentials and insecure destinations. Keep private queued signatures, 900-second expiry and independent encryption keys.
-- [ ] Deny scheduled claims and activation at the service boundary. Reject due requests before persistence. Drain queued receipts only, leaving unresolved due work untouched. Require a fresh paused installation. Keep configuration migration separate.
-- [ ] Seal snapshots transactionally under existing rules, omit exporter callbacks entirely and show pending exports plus paused automation in the authenticated UI. No local fallback, fictitious verification or change to retention. Test simulated verification, manual tests and backup visibility end to end, including reboot and no external requests.
-- [ ] Verify local profile separately from the full runtime, inspect both roles and provider inventories, then run the local implementation gate. Require independent review and reconcile backlog and receipts before any future transition. Approval of this code path would still leave deployment and external actions closed.
+1. [x] Implement and test the manual web and private worker profile with the application database alone. Include authenticated pending volume and an attended storage stop rule.
+2. [x] Normalize forwarded host case, check Railway documentation and preserve strict ingress validation. Require observed edge isolation before use.
+3. [x] Reproduce cleanup reversal with the restricted login and protect retired rows with a reversible PostgreSQL migration. Verify actual grants.
+4. [x] Extend M2a for three independent Singapore projects. Pin injected URLs to isolated empty hosts and exclude the application endpoint. Prove project assignments and effective privileges separately at M6/M7.
+5. [x] Review each package, run targeted checks then one consolidated PG17 regression against the preserved inventory, Node, scanner and Linux rehearsals.
+6. [x] Reconcile operational documentation and obtain independent whole-change review. Decide manual and unattended readiness separately.
+
+**Original failure.** The full [hosted role guard](../../src/megalogin/config/runtime.py) needs an exporter destination and distinct wake keys even before a database connection. Omitting the scheduling trigger does not close the [worker boot drain](../../src/megalogin/runtime/drain.py). The four mandatory simulation settings permit synthetic monthly work. Manual mode stages two services from the approved architecture with no substitution for the exporter.
+
+- [x] First add failing cases to `tests/test_hosted_config.py`, `tests/test_worker_wake.py`, scheduling, owner view and backup tests. Cover malformed opt-in, partial configuration, signed due wakes, previously committed due receipts, direct scheduled commands and crafted enable requests. Preserve every full-profile test.
+- [x] Require one explicit hosted web and worker setting, `HOSTED_STAGE=manual`. Default to unchanged full checks when absent. Reject mixed settings, due/export authority, missing queued keys, incorrect role credentials and insecure destinations. Keep private queued signatures, 900-second expiry and independent encryption keys.
+- [x] Deny scheduled claims and activation at the service boundary. Reject due requests before persistence. Drain queued receipts only, leaving unresolved due work untouched. Require a fresh paused installation. Keep configuration migration separate.
+- [x] Seal snapshots transactionally under existing rules, omit exporter callbacks entirely and show pending exports plus paused automation in the authenticated UI. No local fallback, fictitious verification or change to retention. Test simulated verification, manual tests and backup visibility end to end, including reboot and no external requests.
+- [x] Verify local profile separately from the full runtime, inspect both roles and provider inventories, then run the local implementation gate. Require independent review and reconcile backlog and receipts before any future transition. Approval of this code path leaves deployment and external actions closed.
 
 ### Task M3 · Zero-charge feasibility
 
@@ -132,7 +141,7 @@ Zero missing, 141 additions. Initial inventory included a terminal LF, removed t
 **Files and interfaces** [Hosted matrix](../../infra/validation/hosted-environment.md), [grants](../../infra/validation/grants.sql), [five-role smoke](../../infra/validation/local_smoke.py), [bootstrap](../../src/megalogin/accounts/management/commands/bootstrap_owner.py), [validation record](../VALIDATION.md). Record signed-off scope and sanitized evidence here and in the validation record. No commands against a provider until authorized.
 
 - [ ] Verify plan terms again, cardless status, no pending payment or automatic upgrade, trial transition, full Free workspace credit, limits, counter visibility and ability to disable work. Obtain an approved stop procedure and resource list. No initial source connection. Stop if creating an empty resource starts a deployment without separate approval.
-- [ ] Resolve M2 via authoritative evidence or the separately gated [probe](../phase-4c-provider-review.md#permission-checks-before-real-configuration). Require no owner URLs and no shared authority. Obtain full provisioning approval separately afterward.
+- [ ] Resolve M2 via authoritative evidence or the separately gated [probe](../phase-4c-provider-review.md#permission-checks-before-real-configuration). Require three independently verified projects and no shared application owner authority. Obtain full provisioning approval separately afterward.
 - [ ] Create only authorized resources. Record actual regions and zero usage baseline. Use a dedicated Singapore PG17 database. Through an isolated administrator create five ordinary SQL logins with unique disposable credentials. Revoke PUBLIC create, grant schema creation to migration only. Verify direct trusted TLS and negative CA/host checks before schema work.
 - [ ] In a dedicated operator process using `--settings=megalogin.config.hosted_migration`, run `python manage.py migrate --noinput`, `python manage.py migrate --check` and `python manage.py bootstrap_owner` on a new empty installation. Use a private interactive terminal and no captured identifier output. Verify one non-staff synthetic owner, refusal of a second and paused automation. Apply reviewed grants using the authorized object grantor, remove migration access and test all role denials, lock contention and disconnect release.
 - [ ] Prepare one private bucket and three empty services. Verify credential scope, no lifecycle rules or broad automatic references. Compare staged settings with the inventories. Confirm private worker only, web and dispatcher routes still blocked, all hints and claims gated. Prepare two isolated Function environments without deploying application code or registering triggers. If controls require deploying, move that action to M7 under its own approval.
@@ -201,11 +210,11 @@ Zero missing, 141 additions. Initial inventory included a terminal LF, removed t
 
 ## Local implementation gate
 
-After separate implementation and branch approvals use Superpowers subagent-driven development. Dispatch fresh narrowly scoped implementers. Record failing tests before behavior changes, minimal changes and green reruns. Obtain separate spec and quality reviews, scoped re-review and whole-change review. Use separate disposable PG17 clusters for simultaneous suites. Freeze migrations during regression. Use isolated shells per role with no ambient provider configuration. Keep the full inventory plus additions.
+For the approved local implementation use Superpowers subagent-driven development. Dispatch fresh narrowly scoped implementers. Record failing tests before behavior changes, minimal changes and green reruns. Obtain separate spec and quality reviews, scoped re-review and whole-change review. Use separate disposable PG17 clusters for simultaneous suites. Freeze migrations during regression. Use isolated shells per role with no ambient provider configuration. Keep the full inventory plus additions.
 
 - [x] Follow the [Phase 4B verification matrix](2026-12-14-phase-4b-hosted-runtime.md#verification-matrix) for exact locked setup, Ruff, mypy, Django role and deployment checks, schema application, both audits, JS/TS checks, integration, build, image migration, Trivy and Gitleaks. Run `bash scripts/ci/functions.sh` and the QA and scan scripts or isolated equivalents. Avoid duplicating the consolidated run.
 - [x] Cover `uv run --locked pytest -q tests/test_hosted_inventory.py tests/test_validation_roles.py tests/test_scheduler_contract.py tests/test_export_contract.py tests/test_hosted_usage.py` within the consolidated run. Require direct TLS, denial matrix, cross-runtime maximum payload and disabled definitions. Use [local Docker commands](../../README.md#rehearse-phase-4b-locally) for both smoke scripts against one rebuilt image.
-- [x] After stabilization run `uv run --locked pytest -q --tb=short` once against fresh PG17 including Chromium. Require zero failures/skips and preserve all 819 IDs including 11 browser cases in ten suites and all 12 Node tests separately. Record counts without adding overlaps.
+- [x] After stabilization run `uv run --locked pytest -q --tb=short` once against fresh PG17 including Chromium. Require zero failures/skips and preserve all 819 IDs including 11 browser cases in ten suites and all 24 pre-existing Node tests separately (including the 12 from Phase 4B). Record counts without adding overlaps.
 
 ## Abort, rollback and teardown
 
@@ -221,10 +230,61 @@ After separate implementation and branch approvals use Superpowers subagent-driv
 - [ ] **V-02** Continuing cardless enforcement, actual regional and permission fit, measured component and shared headroom through complete cycles, failure and suspension behavior accounted for, teardown and delayed statements reconciled, annual projection reviewed.
 - [ ] Monitoring, late-write handling and remaining risks resolved or explicitly assessed within the non-negotiable boundaries. Independent reviews and owner acceptance recorded. V-03 remains waived and unverified. Recovery deferred.
 
+## 16 December verification ledger
+
+Evidence here is local only. The 15 December entries below describe the previous candidate. The owner authorized local commits during this session. The earlier no-commit hold is superseded only for reviewed packages. Original work isolated in `5d369a8` against `dc4ea72`, 24 Node passes and no directory scan findings. No branch change or external release.
+
+For Windows, run the commands below with the locked .venv interpreter, clean OS-only inherited environment, generated per-process keys, the four literal simulated settings and disposable loopback `postgres:17` (17.12). The local wrapper `.venv/Scripts/python.exe -I -B .superpowers/sdd/2026-12-16-phase4c/qa.py` uses `unit` for no DB, `test` for independent random-port clusters and `regress` for the normal 55432 port. All invoke `python -m pytest -q --tb=short -p no:cacheprovider` plus the listed arguments. Worker checks omit credential public key/version and use only a fresh private key. Web, browser and unrelated processes receive no worker private key. The wrapper is local scratch, not a deployment prerequisite.
+
+| Targeted arguments | Red and correction | Green |
+| --- | --- | --- |
+| `tests/test_hosted_config.py tests/test_dispatcher.py -k stage` | 6 failed before stage validation and unrelated-role refusal | 6 passed |
+| `tests/test_worker_wake.py tests/test_backup_requests.py -k manual_stage` | 4 failed, 1 passed. A direct second drain also exposed a supervisor-hidden refusal. Filter pending receipts before both drain checks. | 5 passed. Combined with the two config files and `-k 'not test_process_death_after_intent'` passed 46. The child interpreter requires the fixed-port consolidated run. |
+| `tests/test_manual_stage_scheduling.py` | 13 initial failures. Added deterministic roster and stale-claim coverage, 3 failed with `-k 'pending_batch or stale_monthly'`. | 14 passed after guarding commands, services, claims, batch transitions and scheduled reconciliation. |
+| `tests/test_manual_stage_views.py tests/browser/test_manual_stage.py` | 4 failed and 3 passed. Two additional failures exposed an old pending copy displayed as expired and misleading availability guidance. | 7 initial passes, then 66 passed with `tests/test_backup_views.py tests/browser/test_backup_journey.py tests/test_activity_schedule_views.py`, including 360 and 1280 pixel Chromium checks. |
+| `tests/test_hosted_inventory.py` | Missing manual overlay failed once. Later two policy and role inventory tests failed for the three-project settings. | 6 passed after each update. |
+| `tests/test_hosted_config.py -k 'ingress or proxy or unsafe_configuration'` | 1 failed, 4 passed before case normalization | 5 passed. Independent spec and quality review accepted local behavior. |
+| `tests/test_manual_stage_scheduling.py tests/test_worker_wake.py -k 'manual_to_full or paused_dashboard or manual_stage'` | Review requested an explicit safe cutover, pause before final export, and accurate unresolved-claim wording. Reproduced old dashboard, state label and direct action errors with `-k paused_dashboard`. | 19 passed, then final expanded dashboard/history and both service assertions passed individually. Scoped re-review approved. |
+| `tests/test_export_contract.py -k 'retirement or cleanup_cannot or cleanup_can'` | Five failures before the trigger, including real cleanup login restoring verified status from deleting and expired. | Five new cases green. Independent spec and quality review found no issues. No grant expansion. |
+| `npm --prefix infra/neon test` | 21 failures in the expanded suite before endpoint parser and digest checks. | 41 passed, including original 24 and three integration cases. |
+| `python infra/validation/local_smoke.py megalogin:phase4c-bf84205097d1` | Prior image passed full startup then failed at the new manual web check as expected. | Rebuild required for new profile. |
+
+### Consolidated checks
+
+- **Python and schema.** `uv sync --locked --check --offline` checked 58 installed packages after the sandbox denied the interpreter cache write and the isolated external retry succeeded. `uv export --locked --no-emit-project --no-hashes --offline -o <scratch>/requirements.txt` then `pip-audit --strict --no-deps --disable-pip -r <scratch>/requirements.txt` reported no known vulnerabilities. Auditor prefers hashes. `ruff format --check .` initially flagged one scheduler fixture. After `ruff format tests/test_scheduler_contract.py`, all 193 files passed, `ruff check .` passed and `mypy src manage.py` reported 98 clean files.
+- **Fresh PG17.12.** `python manage.py` followed by each of `check`, `check --settings=megalogin.config.worker`, `makemigrations --check --dry-run`, `migrate --noinput`, `migrate --check`, `check --deploy --fail-level WARNING --settings=megalogin.config.ci_deploy` succeeded. No schema drift. Applied all historical migrations through activity 0008 and the reversible [0009 trigger](../../src/megalogin/activity/migrations/0009_backup_retirement.py).
+- **Functions.** In a clean temporary copy of infra/neon, Node 24.18.0, `npm ci --no-fund --no-audit`, `npm run format:check`, `npm run lint`, `npm run typecheck`, `npm test`, `npm run test:integration`, `npm run build`, `npm audit` passed, 41 tests with no skips, 3 named integrations plus 2 file entries in filtered run, zero reported vulnerabilities. Metafiles confirmed four local scheduler inputs, only node:crypto and node:timers/promises external, 617 exporter inputs including queue, bucket, PG and S3. `node --check infra/validation/rehearse.mjs` and `biome format` and `biome lint --error-on-warnings` with `--config-path=infra/neon/biome.json infra/validation/rehearse.mjs` passed. Independent specification and quality review approved. Documented the narrow URL grammar and request-time 503 after review.
+- **Local runtime.** `python infra/validation/local_smoke.py megalogin:phase4c-98a4de5b5ff8` verified the restricted cleanup denial on two previously verified rows. The first run then failed at the manual worker docker exec probe. Diagnostics were intentionally suppressed. An isolated manual check and a full rerun using the same image and unchanged assertions, with an error-class and line-number diagnostic wrapper, passed. Cause not established. Manual worker boot left a due receipt untouched, rejected the due route, verified and tested a synthetic link through queued wakes, and retained sealed pending backups. Full wake replay, restricted grants, hostname and CA denials and no idle connections passed. Repeat cold-start checks during an authorized rehearsal.
+- **Image and integrated simulation.** Git Bash `bash scripts/ci/image.sh` using the 15 December scratch path conversion and clean BuildKit environment built `sha256:98a4de5b5ff8696d9a4fb1764aece1890e52c85951431e9bfaaa8cdf559610c6`. Image checks passed. Pinned Trivy 0.77.0 updated the vulnerability database and found zero vulnerabilities, with a third-party SBOM accuracy warning. Tagged and confirmed matching ID as `megalogin:phase4c-98a4de5b5ff8`. `python -u infra/validation/hosted_smoke.py megalogin:phase4c-98a4de5b5ff8` passed one, five and fault scenarios with no scheduled web traffic, serialized runs, sealed export and offline signal checks. One and five links reached batch completion in 10.14 and 8.92 s and export in 17.94 and 16.87 s. Runner and PG exited zero with no remaining application sessions. These timings measure local simulation only.
+
+- **Consolidated regression.** `python -m pytest --collect-only -q --tb=short -p no:cacheprovider` compared case-sensitive complete IDs with the [canonical file](2026-12-15-phase-4c-pytest-ids.txt). Both inventories duplicate-free, 819 retained, 0 missing, 44 added. One `python -m pytest -q --tb=short -p no:cacheprovider` on fresh PG17.12 passed 863 in 805.46 s, zero failures or skips. All 12 Chromium cases across 11 suites ran, including the original 11 across ten suites. The new browser journey uses a stubbed queued transport and simulated worker functions. The Docker rehearsal checks the private listener independently. Includes scheduler, restricted roles, cross-runtime ciphertext, cleanup guards, migration rollback and deployment inventory tests.
+- **Package review.** Independent spec and code quality reviews accepted ingress, retirement and local Function isolation. M2b re-review accepted the transition checks, corrected cutover order and frozen-claim wording. No hosted assurance inferred. The Function inventory now describes unknown-format refusal at request time. No manifest or lockfile changes.
+
+- **Candidate integrity.** `git diff --check dc4ea72` passed. `git diff --name-status dc4ea72` gives the complete file inventory. Checked changed Markdown files for valid local paths, heading anchors, table widths and trailing whitespace with the scratch `links.py` script. Copied only files from `git ls-files -co --exclude-standard` to an isolated temporary directory. `docker run --rm --network none -v <directory>:/scan:ro zricethezav/gitleaks:v8.24.3@sha256:e1b35e12a8c6fa8901f060459cfb6b2fc4c484d3afbe3b029733a3bbfab07055 dir --redact=100 /scan` found no leaks including new deliverables. No source, dependency or migration changes during the consolidated regression.
+
+- **Final review.** A fresh reviewer examined the complete diff from `dc4ea72` through `9894639` plus the eight documentation changes. A historical blanket URL prohibition could be confused with the current isolation rule. Marked it as historical and linked the runbook to the current decision. Scoped re-review approved the local scope with no remaining findings. Independently confirmed the original inventory hash. The one unreproduced manual probe failure and the full-worker boot preconditions remain operational caveats. Neither readiness decision authorizes provider actions.
+
+### Local milestones
+
+| Commit | Scope |
+| --- | --- |
+| `5d369a8` | Prior Phase 4C preflight drafts, canonical inventory and M2a |
+| `a48904d` | Manual profile, operator UI, service guards, tests and rehearsal |
+| `77c0e32` | Forwarded hostname normalization and negative peer/header tests |
+| `537cfac` | Retirement migration and real restricted-role checks |
+| `9894639` | Function metadata, endpoint pinning, digest, inventory and tests |
+
+### Path to 22 December Manila
+
+- **16–17 December.** Review this candidate and decide whether to authorize account-specific eligibility checks. Establish an existing continuing cardless Free path and a hard stop with no fallback. A new 30-day trial may run past the target. Never force exhaustion or pay to meet the date.
+- **18–20 December, only if approved.** Agree on limits and reserve. Obtain individual resource and source-release decisions, then validate the application project, roles, placement and ingress before admitting any owner traffic. Use no Functions or external delivery.
+- **21–22 December, only if separately approved.** Rehearse the [manual checklist](../../infra/validation/runbook.md#attended-manual-website) with a single synthetic owner. Stop on ambiguity or missing evidence and move the date if necessary. No 23 December automation. Revisit full isolation and external delivery afterward.
+
 ## Progress log
 
 | Date | Task or milestone | Outcome and evidence | Next step or blocker |
 | --- | --- | --- | --- |
+| 2026-12-16 | Local implementation | [Verification ledger](#16-december-verification-ledger) and [separate readiness decisions](../VALIDATION.md#16-december-2026--local-staged-website). | Manual website first. No hosted or scheduled acceptance yet. |
 | 2026-12-15 | M1 | [PR #11](https://github.com/SamAnaniasCases/MegaLogin/pull/11), five successful checks, exact tree and [819 IDs](2026-12-15-phase-4c-pytest-ids.txt). | Preserve all IDs. Pinned action runtime warnings remain. |
 | 2026-12-15 | M2 | [Provider review](../phase-4c-provider-review.md) and stub probe. | Metadata 503 and unresolved owner URL exclusion. No hosted evidence. |
 | 2026-12-15 | M3–M5 | [Resource model](../phase-4c-resource-model.md), retry experiments and channel shortlist drafted. | Owner decisions outstanding. M6–M10 unexecuted. |

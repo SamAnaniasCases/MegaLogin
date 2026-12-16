@@ -1,5 +1,7 @@
 # MegaLogin hosting architecture
 
+**16 December staging decision.** The following describes the eventual unattended design. The first [attended website](../../../infra/validation/runbook.md#attended-manual-website) omits both Functions, dispatcher and bucket. For full operation use [three isolated Singapore projects](../../phase-4c-provider-review.md#permission-checks-before-real-configuration) with no Functions in the application project. A host database may hold no application data. Require independent evidence for all credentials and bindings. These local design approvals grant no deployment authority.
+
 **14 December 2026 · Phase 4** · Owner-approved providers and service layout. Hosted feasibility remains unmeasured. The operating details below are design recommendations for review.
 
 ## What the owner gets
