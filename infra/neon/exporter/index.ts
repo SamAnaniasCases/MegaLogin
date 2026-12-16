@@ -1,12 +1,16 @@
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import { S3Client } from "@aws-sdk/client-s3";
 import { Client } from "pg";
+import { directEndpoint, isolatedHost } from "../endpoint.ts";
 import { isSandboxMetadata } from "../metadata.ts";
 import { scheduledAt } from "../trigger.ts";
 import { Bucket, storage } from "./bucket.ts";
 import { Queue } from "./queue.ts";
 
 const allowed = new Set([
+  "FUNCTION_DB_ENDPOINT_ID",
+  "DATABASE_URL",
+  "DATABASE_URL_UNPOOLED",
   "EXPORT_HOST",
   "EXPORT_DATABASE",
   "EXPORT_PASSWORD",
@@ -30,12 +34,12 @@ const modes = new Map([
   ["MEGA_LIVE_ENABLED", "false"],
   ["MEGA_SCHEDULING_ENABLED", "false"],
 ]);
-const host = /^ep-[a-z0-9-]+(?:\.[a-z0-9-]+)?\.(?:aws-)?ap-southeast-1\.aws\.neon\.tech$/;
 const signature = /^[0-9a-f]{64}$/;
 const opaque = /^[0-9a-f]{32}$/;
 const empty = createHash("sha256").digest("hex");
 
 function isolated(env: NodeJS.ProcessEnv) {
+  const application = directEndpoint(env.EXPORT_HOST);
   const secrets = [
     env.EXPORT_PASSWORD,
     env.CLEANUP_PASSWORD,
@@ -55,8 +59,8 @@ function isolated(env: NodeJS.ProcessEnv) {
     new Set(secrets).size === secrets.length &&
     signature.test(env.WAKE_EXPORT_WEB_KEY ?? "") &&
     signature.test(env.WAKE_EXPORT_WORKER_KEY ?? "") &&
-    host.test(env.EXPORT_HOST ?? "") &&
-    !env.EXPORT_HOST?.includes("pooler") &&
+    application !== null &&
+    isolatedHost(env, (id) => id === application) &&
     /^[a-zA-Z0-9_-]{1,63}$/.test(env.EXPORT_DATABASE ?? "") &&
     /^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/.test(env.EXPORT_BUCKET ?? "")
   );

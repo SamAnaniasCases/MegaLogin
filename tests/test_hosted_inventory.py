@@ -80,7 +80,8 @@ def test_only_cardless_simulation_with_explicit_shutdown_and_cleanup():
         "paid_fallback": False,
         "auto_deploy": False,
         "build_secrets": [],
-        "attached_postgres": False,
+        "application_project_functions": False,
+        "function_host_project": "separate-empty-per-function",
         "teardown": [
             "disable-triggers-and-hints",
             "stop-claims",
@@ -154,12 +155,15 @@ def test_runtime_placeholders_are_role_scoped_except_for_explicit_peer_pairs():
         | {"CREDENTIAL_PRIVATE_KEY", "BACKUP_PUBLIC_KEY", "WAKE_EXPORT_URL"},
         "dispatcher": {"PORT", "WAKE_WORKER_URL"},
         "scheduler": {
+            "APP_DB_ENDPOINT_SHA256",
+            "FUNCTION_DB_ENDPOINT_ID",
             "WAKE_DISPATCHER_URL",
             "MONTHLY_TRIGGER_ID",
             "RECONCILE_TRIGGER_ID",
             "MISSED_TRIGGER_ID",
         },
         "exporter": {
+            "FUNCTION_DB_ENDPOINT_ID",
             "EXPORT_HOST",
             "EXPORT_DATABASE",
             "EXPORT_PASSWORD",
@@ -189,7 +193,11 @@ def test_runtime_placeholders_are_role_scoped_except_for_explicit_peer_pairs():
                 "POSTGRES_SSLMODE",
             }:
                 continue
-            if name in {"DJANGO_SECRET_KEY", "POSTGRES_PASSWORD"}:
+            if name in {
+                "DJANGO_SECRET_KEY",
+                "POSTGRES_PASSWORD",
+                "FUNCTION_DB_ENDPOINT_ID",
+            }:
                 assert value == f"<{role}_{name}>"
             else:
                 assert value == f"<{name}>"

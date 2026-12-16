@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { createServer } from "node:http";
 import test from "node:test";
@@ -7,7 +7,13 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { build } from "esbuild";
 import { scheduler } from "../scheduler/index.ts";
 import config from "../scheduler/neon.ts";
-import { acceptedMetadata, metadata, rejectedMetadata } from "./metadata.ts";
+import {
+  acceptedConnections,
+  acceptedMetadata,
+  metadata,
+  rejectedConnections,
+  rejectedMetadata,
+} from "./metadata.ts";
 
 const ids = {
   monthly: `trigger-${randomUUID()}`,
@@ -15,6 +21,7 @@ const ids = {
   missed: `trigger-${randomUUID()}`,
 };
 const env = {
+  APP_DB_ENDPOINT_SHA256: createHash("sha256").update("ep-local").digest("hex"),
   WAKE_DISPATCHER_URL: "https://synthetic-dispatcher.up.railway.app",
   WAKE_SCHEDULER_KEY: randomBytes(32).toString("hex"),
   MONTHLY_TRIGGER_ID: ids.monthly,
@@ -99,14 +106,47 @@ for (const fields of acceptedMetadata) {
   });
 }
 
+test("scheduler requires the application digest even without injected URLs", async () => {
+  const { APP_DB_ENDPOINT_SHA256, ...rest } = env;
+  const { run, calls } = fixture();
+  assert.equal((await run(request(), rest)).status, 503);
+  for (const value of [
+    "",
+    "a".repeat(63),
+    "0".repeat(65),
+    "g".repeat(64),
+    APP_DB_ENDPOINT_SHA256.toUpperCase(),
+  ]) {
+    assert.equal(
+      (await run(request(), { ...rest, APP_DB_ENDPOINT_SHA256: value })).status,
+      503,
+    );
+  }
+  assert.equal(calls.length, 0);
+});
+
+test("pinned host URLs never change scheduler destination or request body", async () => {
+  for (const fields of acceptedConnections) {
+    const { run, calls } = fixture();
+    assert.equal((await run(request(), { ...env, ...metadata, ...fields })).status, 202);
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].url, `${env.WAKE_DISPATCHER_URL}/v1/due`);
+    assert.equal(await calls[0].text(), "");
+  }
+});
+
 test("scheduler rejects malformed metadata and unexpected authority before sending", async () => {
   const { run, calls } = fixture();
   for (const fields of [
     ...rejectedMetadata,
+    ...rejectedConnections,
+    { EXPORT_HOST: "ep-local.a1.ap-southeast-1.aws.neon.tech" },
     { ...metadata, EXPORT_PASSWORD: "synthetic" },
     { ...metadata, WAKE_EXPORT_WEB_KEY: randomBytes(32).toString("hex") },
   ]) {
-    assert.equal((await run(request(), { ...env, ...fields })).status, 503);
+    const response = await run(request(), { ...env, ...fields });
+    assert.equal(response.status, 503);
+    assert.equal(await response.text(), "");
     assert.equal(calls.length, 0);
   }
 });
@@ -294,6 +334,7 @@ test("integration: scheduler entry and disabled schedules are isolated", async (
     write: false,
   });
   assert.deepEqual(Object.keys(metafile.inputs).sort(), [
+    "endpoint.ts",
     "metadata.ts",
     "scheduler/index.ts",
     "trigger.ts",

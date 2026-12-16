@@ -1,5 +1,6 @@
 """Synthetic Neon deliveries through the dispatcher and a disposable worker DB."""
 
+import hashlib
 import json
 import os
 import subprocess
@@ -106,6 +107,9 @@ def deliver(now, names, *, lose_first=False):
                         "loseFirst": lose_first,
                         "deliveries": [envelopes[name] for name in names],
                         "env": {
+                            "APP_DB_ENDPOINT_SHA256": hashlib.sha256(
+                                b"ep-local"
+                            ).hexdigest(),
                             "WAKE_SCHEDULER_KEY": os.environ["WAKE_SCHEDULER_KEY"],
                             "WAKE_DISPATCHER_URL": "https://synthetic-dispatcher.up.railway.app",
                             **{

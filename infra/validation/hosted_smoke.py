@@ -1,5 +1,6 @@
 """Disposable Phase 4B rehearsal. Run from repository root with a local Alpine image."""
 
+import hashlib
 import json
 import os
 import re
@@ -534,6 +535,7 @@ def credentials(passwords, private):
         WAKE_WORKER_URL="http://worker.railway.internal:8000",
     )
     scheduler = dict(
+        APP_DB_ENDPOINT_SHA256=hashlib.sha256(b"ep-local").hexdigest(),
         WAKE_SCHEDULER_KEY=scheduler_key,
         WAKE_DISPATCHER_URL="https://local.up.railway.app",
         **{
