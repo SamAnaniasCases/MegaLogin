@@ -6,6 +6,8 @@ import subprocess
 import tomllib
 from pathlib import Path
 
+import pytest
+
 from megalogin.runtime.wake import Hop
 
 RAILWAY = Path("infra/railway")
@@ -44,6 +46,56 @@ def test_only_three_manual_services_from_the_same_unconfigured_image():
         assert service["replicas"] == 1
         assert service["sleep"] is True
         assert service["restart"] == "never"
+
+
+def test_railway_build_uses_no_mounts_or_service_arguments():
+    dockerfile = Path("Dockerfile").read_text("utf-8")
+    assert "--mount" not in dockerfile
+    assert not re.search(r"^\s*ARG\s", dockerfile, re.I | re.M)
+    assert "uv sync --locked --no-dev --no-cache" in dockerfile
+
+
+@pytest.mark.parametrize("role", ["web", "worker"])
+def test_persistent_manual_launch_is_role_bound_and_has_no_timer(role):
+    from megalogin.config.start_manual import launch
+
+    inventory_data = inventory()
+    service = services()[role]
+    cfg = dict(service["env"], **inventory_data["modes"], HOSTED_STAGE="manual")
+    for key in inventory_data["manual"]["omit"]:
+        cfg.pop(key, None)
+    if role == "web":
+        del cfg["TRUSTED_PROXY_CIDR"]
+        cfg["TRUST_RAILWAY_ENVIRONMENT"] = "manual"
+    key = f"MANUAL_{role.upper()}_PROFILE"
+    base = {"RAILWAY_SERVICE_NAME": role, "PATH": "/bin"}
+    raw = base | {key: json.dumps(cfg)}
+    command, env = launch(raw)
+    assert command == service["start"].split()
+    assert env == base | cfg
+    assert launch(raw) == (command, env)
+    for extra in (
+        {"HOSTED_STAGE": "full"},
+        {"MEGA_MODE": "live"},
+        {"MEGA_SCHEDULING_ENABLED": "true"},
+        {"POSTGRES_USER": "phase4_migration"},
+        {"POSTGRES_SSLMODE": "disable"},
+        {"POSTGRES_PORT": "9999"},
+        {"WAKE_DUE_KEY": "unexpected"},
+        {"DJANGO_SECRET_KEY": ""},
+        {"PATH": "/unexpected"},
+    ):
+        with pytest.raises(ValueError):
+            launch(base | {key: json.dumps(cfg | extra)})
+    for invalid in (
+        base,
+        raw | {"RAILWAY_SERVICE_NAME": "dispatcher"},
+        raw | {"MANUAL_OTHER_PROFILE": "{}"},
+        raw | {"POSTGRES_PASSWORD": "conflict"},
+        raw | {key: "broken"},
+    ):
+        with pytest.raises(ValueError):
+            launch(invalid)
 
 
 def test_only_web_and_dispatcher_allow_public_ingress():

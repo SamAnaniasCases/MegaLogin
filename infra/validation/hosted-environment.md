@@ -1,12 +1,24 @@
 # Hosted environment review
 
-**Local proposal only.** No account, provisioning, deployment, trigger registration, external signal or live access is authorized. The [runbook](runbook.md#hosted-rehearsal-gates) covers approvals, witnessed tests and teardown. Keep V-01 and V-02 open.
+**Review inventory only.** This document grants no operational authority. Check the [Phase 4C plan](../../docs/plans/2026-12-15-phase-4c-hosted-sandbox-validation.md#standing-synthetic-website) for the current approval boundary. The [runbook](runbook.md#hosted-rehearsal-gates) covers approvals, witnessed tests and teardown. Keep V-01 and V-02 open.
 
 ## Manual website first
 
 Use the web and worker inventories only, with the four modes below. On each service **remove** the names in the manual omit list entirely, even empty assignments. Add only `HOSTED_STAGE=manual`. The services and omit arrays are operator instructions. Both services require the paired queued key, only web gets the private worker URL. Use the unchanged isolated migration process without HOSTED_STAGE. No dispatcher, Functions, bucket, schedule registration or outside monitoring is required for this attended stage. Keep the worker private. Follow the [manual checks and transition](runbook.md#attended-manual-website).
 
-The remaining inventory describes full operation. Stage must be absent in full operation. An empty string or any explicit value other than manual is invalid. Both stages require the same build, placement, proxy and database safeguards. Confirm [edge isolation](../../docs/phase-4c-provider-review.md#railway-edge-verification-at-m6-and-m7) separately.
+**Manual Railway HTTPS exception, 20 December 2026.** For the approved synthetic site only, replace web's `TRUSTED_PROXY_CIDR` with `TRUST_RAILWAY_ENVIRONMENT=manual`. Require the exact generated web domain and corresponding HTTPS CSRF origin. The app checks Railway's service name and public domain, rejects global socket peers and requires both host headers and the HTTPS scheme. This does not identify a particular proxy. Verify externally that only web and worker share the environment, only web has one HTTPS domain and neither has a TCP proxy. The worker could supply forwarding headers. Stop on topology changes.
+
+After the [approved rename](../../docs/VALIDATION.md#standing-railway-access), Railway still injected the former hostname. Only the pinned project, environment, web service and exact former-to-current pair may use this startup exception. Verify the active domain separately before releases. The old hostname is never a browser alias. Remove the fingerprint exception once Railway consistently supplies the new name.
+
+Railway receives the sealed profiles at build and runtime under the [synthetic-only trust decision](../../docs/plans/2026-12-15-phase-4c-hosted-sandbox-validation.md#railway-https-session). Use one sealed profile per role. Never put values in source, command arguments or evidence.
+
+For standing access the reviewed upload starts `python -m megalogin.config.start_manual` as its Docker CMD. The repository Dockerfile retains its default command. Set only `MANUAL_WEB_PROFILE` on web and `MANUAL_WORKER_PROFILE` on worker. Each contains the matching manual environment as a JSON object. The [launcher](../../src/megalogin/config/start_manual.py) selects the service by Railway name, checks the complete field set and fixed settings, then replaces itself with the inventory command. It has no countdown. Keep both services on Free with sleep enabled, one replica each and no scheduled wakes.
+
+Use the site's HTTPS login page with the [owner-selected website login](../../docs/VALIDATION.md#owner-selected-website-login). The old **MegaLogin Synthetic** desktop shortcut has stale credentials and should not be used for sign-in. Direct login bypasses the shortcut's local usage checks. Review usage separately. Sign out from the dashboard or activity page. Use invented details for simulated MEGA accounts.
+
+Review Railway usage during testing. Warn at $3.50 and stop at $4. The shortcut also checks the projection and refuses to open at the stop threshold. Direct requests and existing sessions bypass this local check. At the stop, any loss of Free eligibility or a topology breach, remove web ingress, stop both deployments, remove their profiles without redeploying and verify no active instances, routes or staged changes. Preserve Neon and its queued snapshots. Do not upgrade.
+
+The remaining inventory describes full operation. Omit both manual flags in full operation. An empty stage or any explicit stage other than manual is invalid. Full operation still requires build isolation and [exclusive edge verification](../../docs/phase-4c-provider-review.md#railway-edge-verification-at-m6-and-m7).
 
 ## Apply and verify after separate approval
 
@@ -89,7 +101,7 @@ WAKE_EXPORT_WORKER_KEY = "<WAKE_EXPORT_WORKER_KEY>"
 SWEEP_TRIGGER_ID = "<SWEEP_TRIGGER_ID>"
 ```
 
-Use the same direct Singapore PG17 database and verified host for Django and the exporter. Require an absolute trusted CA bundle path for Django, verified Node TLS and [role denial tests](grants.sql). Use unique passwords and Django secrets of at least 50 characters. Generate separate disposable credential and backup key pairs. Only the worker gets the synthetic credential private key. No process gets the backup private key. Give each matching pair of wake endpoints its own random 32-byte lowercase hex key. Use HTTPS origins without paths, including the Singapore exporter Function origin for both hint senders.
+Use the same direct Singapore PG17 database and verified host for Django and the exporter. Require an absolute trusted CA bundle path for Django, verified Node TLS and [role denial tests](grants.sql). Give each Django process a unique `DJANGO_SECRET_KEY` of at least 50 characters, distinct from its database password. Use a unique Neon-generated password for each restricted PostgreSQL role. While the role is `NOLOGIN`, use [Neon's restricted role procedure](https://neon.com/docs/manage/roles#create-a-restricted-role-without-exposing-its-password) and generate the actual password with `reset_password` outside SQL. Keep it in private secret storage. The 50-character minimum applies only to `DJANGO_SECRET_KEY`. Generate separate disposable credential and backup key pairs. Only the worker gets the synthetic credential private key. No process gets the backup private key. Give each matching pair of wake endpoints its own random 32-byte lowercase hex key. Use HTTPS origins without paths, including the Singapore exporter Function origin for both hint senders.
 
 ## Disabled triggers and stop controls
 

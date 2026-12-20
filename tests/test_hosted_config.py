@@ -235,6 +235,123 @@ logging.getLogger("psycopg").error("probe-canary")
     )
 
 
+def test_manual_rename_is_bound_to_one_web_service_and_new_host(hosted):
+    for name in ("TRUSTED_PROXY_CIDR", "WAKE_EXPORT_URL", "WAKE_EXPORT_WEB_KEY"):
+        del hosted[name]
+    hosted.update(
+        HOSTED_STAGE="manual",
+        TRUST_RAILWAY_ENVIRONMENT="manual",
+        RAILWAY_SERVICE_NAME="web",
+        RAILWAY_PROJECT_ID="project",
+        RAILWAY_ENVIRONMENT_ID="sandbox",
+        RAILWAY_SERVICE_ID="service",
+        RAILWAY_PUBLIC_DOMAIN="previous.up.railway.app",
+        DJANGO_ALLOWED_HOST="current.up.railway.app",
+        DJANGO_CSRF_TRUSTED_ORIGIN="https://current.up.railway.app",
+    )
+    run_isolated(
+        hosted,
+        """
+import django, hashlib, os, runpy
+from django.core.exceptions import ImproperlyConfigured
+from django.test import Client
+from unittest.mock import patch
+from megalogin.config import railway_domain
+from django.conf import settings
+old = os.environ["RAILWAY_PUBLIC_DOMAIN"]
+new = os.environ["DJANGO_ALLOWED_HOST"]
+railway_domain.RENAME_PIN = hashlib.sha256(f"project|sandbox|service|{old}|{new}".encode()).hexdigest()
+for changes in [
+    {"RAILWAY_PROJECT_ID":"different"}, {"RAILWAY_ENVIRONMENT_ID":"different"},
+    {"RAILWAY_SERVICE_ID":"different"}, {"RAILWAY_SERVICE_NAME":"worker"},
+    {"RAILWAY_PUBLIC_DOMAIN":"unrelated.up.railway.app"}, {"RAILWAY_PUBLIC_DOMAIN":""},
+    {"DJANGO_ALLOWED_HOST":"different.up.railway.app",
+     "DJANGO_CSRF_TRUSTED_ORIGIN":"https://different.up.railway.app"},
+    {"DJANGO_CSRF_TRUSTED_ORIGIN":"https://"+old},
+]:
+    with patch.dict(os.environ, changes):
+        try:
+            runpy.run_module("megalogin.config.hosted")
+        except ImproperlyConfigured:
+            continue
+        raise AssertionError("unexpected mapping accepted")
+django.setup()
+assert settings.ALLOWED_HOSTS == [new]
+assert settings.CSRF_TRUSTED_ORIGINS == ["https://" + new]
+client = Client(enforce_csrf_checks=True)
+path = "/static/vendor/bootstrap/bootstrap.min.css"
+headers = dict(HTTP_HOST=new, HTTP_X_FORWARDED_PROTO="https", HTTP_X_FORWARDED_HOST=new,
+               REMOTE_ADDR="100.64.0.2")
+assert client.get(path, **headers).status_code == 200
+for key in ("HTTP_HOST", "HTTP_X_FORWARDED_HOST"):
+    assert client.get(path, **(headers | {key:old})).status_code == 400
+assert client.post("/login/", **headers, HTTP_ORIGIN="https://"+old).status_code == 403
+""",
+    )
+
+
+def test_manual_railway_ingress_requires_explicit_service_and_domain(hosted):
+    for name in ("TRUSTED_PROXY_CIDR", "WAKE_EXPORT_URL", "WAKE_EXPORT_WEB_KEY"):
+        del hosted[name]
+    host = "synthetic-web.up.railway.app"
+    hosted.update(
+        HOSTED_STAGE="manual",
+        TRUST_RAILWAY_ENVIRONMENT="manual",
+        RAILWAY_SERVICE_NAME="web",
+        RAILWAY_PUBLIC_DOMAIN=host,
+        DJANGO_ALLOWED_HOST=host,
+        DJANGO_CSRF_TRUSTED_ORIGIN="https://" + host,
+    )
+    run_isolated(
+        hosted,
+        """
+import django, os, runpy
+from django.core.exceptions import ImproperlyConfigured
+from django.test import Client
+from unittest.mock import patch
+host = os.environ["DJANGO_ALLOWED_HOST"]
+for changes in [
+    {"TRUST_RAILWAY_ENVIRONMENT":"true"}, {"TRUSTED_PROXY_CIDR":"127.0.0.1/32"},
+    {"RAILWAY_SERVICE_NAME":"worker"}, {"RAILWAY_PUBLIC_DOMAIN":"other.up.railway.app"},
+    {"RAILWAY_PUBLIC_DOMAIN":"example.invalid", "DJANGO_ALLOWED_HOST":"example.invalid",
+     "DJANGO_CSRF_TRUSTED_ORIGIN":"https://example.invalid"},
+    {"WAKE_EXPORT_WEB_KEY":"a"*64, "WAKE_EXPORT_URL":"https://example.invalid"},
+]:
+    with patch.dict(os.environ,changes):
+        try:
+            runpy.run_module("megalogin.config.hosted")
+        except ImproperlyConfigured:
+            continue
+        raise AssertionError("invalid accepted")
+with patch.dict(os.environ, WAKE_EXPORT_WEB_KEY="a"*64,
+                WAKE_EXPORT_URL="https://br-local-exporter.compute.cell.ap-southeast-1.aws.neon.tech"):
+    del os.environ["HOSTED_STAGE"]
+    try:
+        runpy.run_module("megalogin.config.hosted")
+    except ImproperlyConfigured:
+        pass
+    else:
+        raise AssertionError("full stage accepted")
+django.setup()
+client = Client(enforce_csrf_checks=True)
+path = "/static/vendor/bootstrap/bootstrap.min.css"
+headers = dict(HTTP_HOST=host, HTTP_X_FORWARDED_PROTO="https", HTTP_X_FORWARDED_HOST=host,
+               REMOTE_ADDR="100.64.0.2")
+assert client.get(path, **headers).status_code == 200
+assert client.post("/login/", **headers).status_code == 403
+without_forwarded_host = headers.copy()
+del without_forwarded_host["HTTP_X_FORWARDED_HOST"]
+assert client.get(path, **without_forwarded_host).status_code == 400
+for invalid in [dict(REMOTE_ADDR="8.8.8.8"), dict(HTTP_X_FORWARDED_PROTO="http"),
+                dict(HTTP_X_FORWARDED_HOST=""), dict(HTTP_HOST="other.invalid"),
+                dict(HTTP_X_FORWARDED_HOST="other.invalid"), dict(REMOTE_ADDR=""),
+                dict(HTTP_X_FORWARDED_PROTO="https,http"),
+                dict(HTTP_X_FORWARDED_PORT="80"), dict(HTTP_FORWARDED="proto=http")]:
+    assert client.get(path, **(headers | invalid)).status_code == 400
+""",
+    )
+
+
 def test_ingress_matches_both_hosts_case_insensitively(hosted):
     run_isolated(
         hosted,

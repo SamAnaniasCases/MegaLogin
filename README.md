@@ -1,5 +1,9 @@
 # MegaLogin
 
+**Paused by the owner on 20 December 2026.** MegaLogin does not sign in to MEGA or protect accounts from inactivity. The website is a simulation. Continue signing in directly and keep independent backups.
+
+To resume, start with the [project handoff](docs/ROADMAP.md#project-on-hold) and [Phase 6 safety review](docs/plans/2026-12-20-phase-6-mega-integration.md#m2--decide-whether-a-safe-design-exists). Any real-account testing requires fresh, explicit owner approval.
+
 MegaLogin is a personal project to help protect the photos and memories I keep in my free MEGA account. I started it because it's easy to forget to sign in, and a long period of inactivity could put those files at risk.
 
 The idea is simple. Once a month, MegaLogin would sign in, immediately sign out, and let me know if I need to step in. The files stay untouched. MEGA permission, inactivity credit and file retention remain unverified. The owner's [7 December 2026 waiver](docs/VALIDATION.md#v-03--mega-permission-and-inactivity-credit) applies to personal use. Live integration still requires separate approval.
